@@ -27,6 +27,7 @@ import { PropertyDetailModal } from './components/PropertyDetailModal';
 import { PropertyFormModal } from './components/PropertyFormModal';
 import { DivarAlertsModal, matchItemWithAlert } from './components/DivarAlertsModal';
 import { Pagination } from './components/Pagination';
+import { Footer } from './components/Footer';
 import { exportToExcel } from './utils/excelUtils';
 import { normalizePersianText, toPersianDigits } from './utils/formatters';
 import { getTimeCutoffMs, fetchNajafabadDivar } from './utils/divarCrawler';
@@ -1201,7 +1202,7 @@ export default function App() {
 
   // SCREEN 3: WORKSPACE (Straightforward into Excel mode, Divar in hamburger menu)
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-['Vazirmatn',sans-serif] overflow-x-hidden w-full max-w-full transition-colors duration-200">
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-['Vazirmatn',sans-serif] overflow-x-clip w-full transition-colors duration-200">
       {/* Top Navigation Bar */}
       <Navbar
         currentMode={currentMode}
@@ -1226,7 +1227,7 @@ export default function App() {
       />
 
       {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-20 sm:pb-8">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6">
         {/* Banner for Shared Excel viewing */}
         {activeSharedUserId && currentMode === 'excel' && (
           <div className="bg-amber-50/90 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800/70 text-amber-950 dark:text-amber-100 p-3.5 sm:p-4 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs font-bold mb-5 shadow-xs animate-in slide-in-from-top-2">
@@ -1314,7 +1315,7 @@ export default function App() {
         {/* Content Layout: Sidebar Filter + Main Content */}
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 items-start">
           {/* Desktop Filter Sidebar */}
-          <div className="hidden lg:block lg:col-span-1 sticky top-20 max-h-[calc(100vh-6rem)]">
+          <div className="hidden lg:block lg:col-span-1">
             <FilterPanel
               filter={filter}
               onFilterChange={(newF) => {
@@ -1383,6 +1384,9 @@ export default function App() {
           </div>
         </div>
       </main>
+
+      {/* Footer */}
+      <Footer />
 
       {/* Floating Action Button (FAB) at the bottom corner */}
       {currentMode === 'excel' && canAddProperty ? (

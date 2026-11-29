@@ -182,7 +182,11 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
   ];
 
   return (
-    <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col h-full overflow-hidden transition-colors">
+    <div
+      className={`bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col overflow-hidden transition-colors ${
+        isMobileDrawer ? 'h-full' : ''
+      }`}
+    >
       {/* Panel Header */}
       <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/70 dark:bg-slate-800/70">
         <div className="flex items-center gap-2">
@@ -216,8 +220,12 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
         </div>
       </div>
 
-      {/* Filter Sections Scrollable Area */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-5 text-right divide-y divide-slate-100 dark:divide-slate-800">
+      {/* Filter Sections Area */}
+      <div
+        className={`p-4 space-y-5 text-right divide-y divide-slate-100 dark:divide-slate-800 ${
+          isMobileDrawer ? 'flex-1 overflow-y-auto' : ''
+        }`}
+      >
         {/* 1. Search Query */}
         <div className="space-y-1.5 pt-0">
           <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block">جستجوی متنی:</label>
