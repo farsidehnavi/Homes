@@ -21,7 +21,6 @@ import { Navbar } from './components/Navbar';
 import { DivarSyncBanner } from './components/DivarSyncBanner';
 import { UploadDropzone } from './components/UploadDropzone';
 import { FilterPanel } from './components/FilterPanel';
-import { PropertyTable } from './components/PropertyTable';
 import { PropertyCardList } from './components/PropertyCardList';
 import { PropertyMap } from './components/PropertyMap';
 import { PropertyDetailModal } from './components/PropertyDetailModal';
@@ -34,7 +33,6 @@ import { getTimeCutoffMs, fetchNajafabadDivar } from './utils/divarCrawler';
 import { playNotificationChime } from './utils/audioAlert';
 import {
   getCurrentUser,
-  setCurrentUser,
   logout as logoutUser,
   getUsers,
   updateUser,
@@ -42,17 +40,18 @@ import {
   deleteUser,
   getUsersForAccount,
   getAccountOwner,
-  getUserPrimaryDashboard,
-  getAdminUser,
-  getAdminPrimaryDashboard,
   getUserDashboards,
+  getSharedDashboardsForUser,
+  getDashboardById,
   getAccountOwnerDivarAlerts,
   saveSingleDashboard,
   createDashboard as createNewDashboard,
   deleteDashboard as deleteExistingDashboard,
   renameDashboard as renameExistingDashboard,
+  toggleDashboardShared,
   getActiveDashboardId,
   setActiveDashboardId,
+  migratePasswordsIfNeeded,
 } from './utils/userStorage';
 import {
   CheckCircle2,
@@ -62,16 +61,7 @@ import {
   X,
   ChevronUp,
   BellRing,
-  SlidersHorizontal,
-  LayoutGrid,
-  Table as TableIcon,
-  PlusCircle,
   Plus,
-  Upload,
-  Download,
-  RefreshCw,
-  ArrowUp,
-  Menu,
   FileSpreadsheet,
 } from 'lucide-react';
 
@@ -144,6 +134,17 @@ export default function App() {
     setAllUsers(getUsers());
   }, []);
 
+  // Migrate any legacy plain-text passwords on first load to PBKDF2 hashes
+  useEffect(() => {
+    migratePasswordsIfNeeded().then(() => {
+      refreshAllUsers();
+      const freshCurrent = getCurrentUser();
+      if (freshCurrent) {
+        setLoggedInUser(freshCurrent);
+      }
+    });
+  }, [refreshAllUsers]);
+
   // Account Owner and Teammates for current user
   const accountOwner = useMemo(() => {
     if (!currentUser) return null;
@@ -155,8 +156,13 @@ export default function App() {
     return getUsersForAccount(currentUser.accountId || 'acc_ali', currentUser.username);
   }, [currentUser, allUsers]);
 
-  // Shared Excel state (Supports viewing Ali's Excel or teammates' Excels e.g. Hamed, Reza)
-  const [activeSharedUserId, setActiveSharedUserId] = useState<string | null>(null);
+  // Shared Excel state (per explicitly shared dashboard)
+  const [activeSharedTarget, setActiveSharedTarget] = useState<{
+    userId: string;
+    dashboardId: string;
+  } | null>(null);
+  const activeSharedUserId = activeSharedTarget?.userId || null;
+  const activeSharedDashboardId = activeSharedTarget?.dashboardId || null;
 
   const activeSharedUser = useMemo(() => {
     if (!activeSharedUserId) return null;
@@ -164,9 +170,11 @@ export default function App() {
   }, [activeSharedUserId, allUsers]);
 
   const activeSharedDashboard = useMemo(() => {
-    if (!activeSharedUserId) return null;
-    return getUserPrimaryDashboard(activeSharedUserId);
-  }, [activeSharedUserId, allUsers]);
+    if (!activeSharedTarget) return null;
+    const dash = getDashboardById(activeSharedTarget.userId, activeSharedTarget.dashboardId);
+    if (!dash || !dash.isSharedWithTeam) return null;
+    return dash;
+  }, [activeSharedTarget, allUsers]);
 
   const personalDashboard = useMemo(() => {
     return (
@@ -178,11 +186,11 @@ export default function App() {
 
   // Active dashboard instance (either personal dashboard or shared user's dashboard)
   const activeDashboard = useMemo(() => {
-    if (activeSharedUserId && activeSharedDashboard) {
+    if (activeSharedTarget && activeSharedDashboard) {
       return activeSharedDashboard;
     }
     return personalDashboard;
-  }, [activeSharedUserId, activeSharedDashboard, personalDashboard]);
+  }, [activeSharedTarget, activeSharedDashboard, personalDashboard]);
 
   // Load dashboards whenever workspaceUser changes
   const reloadDashboards = useCallback((userId: string, targetDashId?: string) => {
@@ -207,6 +215,15 @@ export default function App() {
   const [showExcelDropzone, setShowExcelDropzone] = useState<boolean>(false);
   const [hasExcelModifications, setHasExcelModifications] = useState<boolean>(false);
   const [propertyToDelete, setPropertyToDelete] = useState<RealEstateItem | null>(null);
+  const [pendingExcelImport, setPendingExcelImport] = useState<{
+    items: RealEstateItem[];
+    fileName: string;
+    stats: { imported: number; skipped: number };
+  } | null>(null);
+  const [pendingAutoAddConfirm, setPendingAutoAddConfirm] = useState<{
+    items: RealEstateItem[];
+    updatedAlerts: DivarAlert[];
+  } | null>(null);
 
   // Divar dataset state
   const [divarData, setDivarData] = useState<RealEstateItem[]>(DIVAR_NAJAFABAD_24H_DATA);
@@ -243,13 +260,13 @@ export default function App() {
   // Save current dashboard state to storage (routes to shared user dashboard if viewing shared Excel)
   const persistActiveDashboard = useCallback(
     (updates: Partial<UserDashboard>) => {
-      if (activeSharedUserId && activeSharedDashboard) {
+      if (activeSharedTarget && activeSharedDashboard) {
         const updated: UserDashboard = {
           ...activeSharedDashboard,
           ...updates,
           updatedAt: new Date().toISOString(),
         };
-        saveSingleDashboard(activeSharedUserId, updated);
+        saveSingleDashboard(activeSharedTarget.userId, updated);
         refreshAllUsers();
         return;
       }
@@ -414,7 +431,7 @@ export default function App() {
 
   // Dashboard Management Handlers
   const handleSelectDashboard = (dashboardId: string) => {
-    setActiveSharedUserId(null);
+    setActiveSharedTarget(null);
     if (!workspaceUser) return;
     setActiveDashboardId(workspaceUser.id, dashboardId);
     setActiveDashId(dashboardId);
@@ -425,20 +442,39 @@ export default function App() {
     }
   };
 
-  const handleSelectSharedExcel = (userId: string) => {
-    setActiveSharedUserId(userId);
+  const handleSelectSharedExcel = (userId: string, dashboardId: string) => {
+    setActiveSharedTarget({ userId, dashboardId });
     setCurrentMode('excel');
     setCurrentPage(1);
     const target = allUsers.find((u) => u.id === userId);
-    showToast(`اکسل اشتراکی «${target?.displayName || 'همکار'}» بارگذاری شد.`, 'success');
+    const dash = getDashboardById(userId, dashboardId);
+    showToast(
+      `اکسل اشتراکی «${dash?.title || target?.displayName || 'همکار'}» بارگذاری شد.`,
+      'success'
+    );
   };
 
-  const handleCreateAccountMember = (data: {
+  const handleToggleDashboardShared = (dashboardId: string) => {
+    if (!workspaceUser) return;
+    const res = toggleDashboardShared(workspaceUser.id, dashboardId);
+    if (res.success) {
+      reloadDashboards(workspaceUser.id, activeDashboardId);
+      refreshAllUsers();
+      showToast(
+        res.isShared
+          ? 'این داشبورد با همکاران به اشتراک گذاشته شد.'
+          : 'اشتراک‌گذاری این داشبورد با همکاران غیرفعال شد.',
+        'success'
+      );
+    }
+  };
+
+  const handleCreateAccountMember = async (data: {
     username: string;
     password: string;
     displayName: string;
-  }) => {
-    const res = createUser({
+  }): Promise<{ success: boolean; message?: string }> => {
+    const res = await createUser({
       username: data.username,
       password: data.password,
       displayName: data.displayName,
@@ -448,6 +484,7 @@ export default function App() {
     });
     refreshAllUsers();
     showToast(res.message, res.success ? 'success' : 'error');
+    return { success: res.success, message: res.message };
   };
 
   const handleDeleteAccountMember = (memberId: string) => {
@@ -456,57 +493,59 @@ export default function App() {
     showToast(res.message, res.success ? 'success' : 'error');
   };
 
-  // Shared Excels available in this account for the logged-in user
+  // Shared Excels available in this account for the logged-in user (strictly per-dashboard shared flag)
   const sharedExcels: SharedExcelOption[] = useMemo(() => {
     if (!currentUser) return [];
     const list: SharedExcelOption[] = [];
 
-    // 1. Account Owner's Excel (Ali's Excel) - available if user is not Ali and canViewAdminExcel is true
+    // 1. Account Owner's shared dashboards - available if user is not accountOwner and canViewAdminExcel is true
     if (
       accountOwner &&
       accountOwner.id !== currentUser.id &&
       currentUser.permissions?.canViewAdminExcel
     ) {
-      const ownerDash = getUserPrimaryDashboard(accountOwner.id);
-      if (ownerDash) {
+      const ownerSharedDashboards = getSharedDashboardsForUser(accountOwner.id);
+      ownerSharedDashboards.forEach((ownerDash) => {
         list.push({
           userId: accountOwner.id,
+          dashboardId: ownerDash.id,
           ownerName: accountOwner.displayName,
           title: ownerDash.title || `اکسل مدیر (${accountOwner.displayName})`,
           itemCount: ownerDash.excelData?.length || 0,
           isAccountAdmin: true,
           canAdd: Boolean(currentUser.permissions?.canAddToAdminExcel),
         });
-      }
+      });
     }
 
-    // 2. Cross-Member Excels (Reza seeing Hamed's Excel, Hamed seeing Reza's Excel)
+    // 2. Cross-Member shared dashboards
     const allowedIds = currentUser.permissions?.allowedUserExcelIds || [];
     allowedIds.forEach((teammateId) => {
       if (teammateId !== currentUser.id && teammateId !== accountOwner?.id) {
         const teammate = allUsers.find((u) => u.id === teammateId);
         if (teammate) {
-          const teamDash = getUserPrimaryDashboard(teammate.id);
-          if (teamDash) {
+          const teamSharedDashboards = getSharedDashboardsForUser(teammate.id);
+          teamSharedDashboards.forEach((teamDash) => {
             list.push({
               userId: teammate.id,
+              dashboardId: teamDash.id,
               ownerName: teammate.displayName,
               title: teamDash.title || `اکسل ${teammate.displayName}`,
               itemCount: teamDash.excelData?.length || 0,
               isAccountAdmin: false,
               canAdd: false,
             });
-          }
+          });
         }
       }
     });
 
     return list;
-  }, [currentUser, accountOwner, allUsers]);
+  }, [currentUser, accountOwner, allUsers, userDashboards]);
 
   const handleUpdateUser = useCallback(
-    (userId: string, updates: Partial<AppUser>) => {
-      const res = updateUser(userId, updates);
+    async (userId: string, updates: Partial<AppUser> & { newPassword?: string }) => {
+      const res = await updateUser(userId, updates);
       refreshAllUsers();
       if (res.user && workspaceUser?.id === userId) {
         setWorkspaceUser(res.user);
@@ -519,7 +558,7 @@ export default function App() {
     [workspaceUser, currentUser, refreshAllUsers, showToast]
   );
 
-  // Only Hesam (superadmin) accesses Admin Panel. Ali manages his members directly in the Hamburger menu.
+  // Only Hesam (superadmin) accesses Admin Panel. Account admins manage members in the Hamburger menu.
   const canSeeAdminPanel = Boolean(
     currentUser?.username === 'hesam' || currentUser?.role === 'superadmin'
   );
@@ -562,15 +601,16 @@ export default function App() {
     [activeSharedUserId, accountOwner, currentUser]
   );
 
-  const handleCreateDashboard = (title?: string) => {
-    if (!workspaceUser) return;
+  const handleCreateDashboard = (title?: string): { success: boolean; message?: string } => {
+    if (!workspaceUser) return { success: false, message: 'کاربر فعال یافت نشد.' };
     const res = createNewDashboard(workspaceUser.id, title);
     if (res.success && res.dashboard) {
       reloadDashboards(workspaceUser.id, res.dashboard.id);
+      refreshAllUsers();
       showToast(`داشبورد جدید «${res.dashboard.title}» ایجاد شد.`, 'success');
-    } else {
-      showToast(res.message || 'خطا در ایجاد داشبورد', 'error');
+      return { success: true };
     }
+    return { success: false, message: res.message || 'خطا در ایجاد داشبورد' };
   };
 
   const handleDeleteDashboard = (dashboardId: string) => {
@@ -578,32 +618,76 @@ export default function App() {
     const res = deleteExistingDashboard(workspaceUser.id, dashboardId);
     if (res.success) {
       reloadDashboards(workspaceUser.id, res.nextActiveId);
+      refreshAllUsers();
       showToast('داشبورد با موفقیت حذف شد.', 'success');
     } else {
       showToast(res.message || 'خطا در حذف داشبورد', 'error');
     }
   };
 
-  const handleRenameDashboard = (dashboardId: string, newTitle: string) => {
-    if (!workspaceUser) return;
-    renameExistingDashboard(workspaceUser.id, dashboardId, newTitle);
-    reloadDashboards(workspaceUser.id, dashboardId);
-    showToast('نام داشبورد تغییر یافت.', 'success');
+  const handleRenameDashboard = (
+    dashboardId: string,
+    newTitle: string
+  ): { success: boolean; message?: string } => {
+    if (!workspaceUser) return { success: false, message: 'کاربر فعال یافت نشد.' };
+    const res = renameExistingDashboard(workspaceUser.id, dashboardId, newTitle);
+    if (res.success) {
+      reloadDashboards(workspaceUser.id, dashboardId);
+      refreshAllUsers();
+      showToast('نام داشبورد تغییر یافت.', 'success');
+      return { success: true };
+    }
+    return { success: false, message: res.message };
   };
 
-  // Excel handlers (synced with activeDashboard)
-  const handleExcelDataLoaded = (items: RealEstateItem[], fileName: string) => {
-    setExcelData(items);
+  const applyExcelImport = (
+    items: RealEstateItem[],
+    fileName: string,
+    stats: { imported: number; skipped: number },
+    mode: 'replace' | 'append'
+  ) => {
+    let finalItems: RealEstateItem[];
+    if (mode === 'append' && excelData.length > 0) {
+      const startId = Math.max(...excelData.map((i) => i.id)) + 1;
+      const startRow = excelData.length + 1;
+      const appended = items.map((item, idx) => ({
+        ...item,
+        id: startId + idx,
+        rowNumber: startRow + idx,
+        source: 'excel' as const,
+      }));
+      finalItems = [...excelData, ...appended];
+    } else {
+      finalItems = items;
+    }
+
+    setExcelData(finalItems);
     setExcelFileName(fileName);
     setHasExcelModifications(true);
     setShowExcelDropzone(false);
     setCurrentPage(1);
     persistActiveDashboard({
-      excelData: items,
+      excelData: finalItems,
       excelFileName: fileName,
       hasExcelModifications: true,
     });
-    showToast(`فایل «${fileName}» با ${toPersianDigits(items.length)} ملک بارگذاری و در این داشبورد ذخیره شد.`, 'success');
+    showToast(
+      `${toPersianDigits(stats.imported)} ردیف وارد شد، ${toPersianDigits(stats.skipped)} ردیف نامعتبر رد شد`,
+      'success'
+    );
+  };
+
+  // Excel handlers (synced with activeDashboard)
+  const handleExcelDataLoaded = (
+    items: RealEstateItem[],
+    fileName: string,
+    stats: { imported: number; skipped: number }
+  ) => {
+    if (excelData.length > 0) {
+      setPendingExcelImport({ items, fileName, stats });
+      return;
+    }
+    applyExcelImport(items, fileName, stats, 'replace');
   };
 
   const handleOpenAddPropertyModal = () => {
@@ -987,48 +1071,11 @@ export default function App() {
     return divarData.filter((item) => activeList.some((alert) => matchItemWithAlert(item, alert)));
   }, [divarAlerts, adminDivarAlerts, divarData]);
 
-  // Automated matching and auto-add to Excel for alerts with autoAddToExcel: true
-  useEffect(() => {
-    if (divarAlerts.length === 0 || divarData.length === 0) return;
-
-    const activeAutoExcelAlerts = divarAlerts.filter((a) => a.enabled && a.autoAddToExcel);
-    if (activeAutoExcelAlerts.length === 0) return;
-
-    let newlyAddedItems: RealEstateItem[] = [];
-    let alertsUpdated = false;
-    const updatedAlerts = [...divarAlerts];
-
-    for (let i = 0; i < updatedAlerts.length; i++) {
-      const alert = updatedAlerts[i];
-      if (!alert.enabled || !alert.autoAddToExcel) continue;
-
-      const notifiedIds = new Set(alert.notifiedItemIds || []);
-      const matchingItems = divarData.filter((item) => matchItemWithAlert(item, alert));
-
-      for (const item of matchingItems) {
-        const itemKey = item.divarToken || String(item.id);
-        if (!notifiedIds.has(itemKey)) {
-          notifiedIds.add(itemKey);
-          alertsUpdated = true;
-
-          const existsInExcel = excelData.some(
-            (ex) =>
-              (ex.divarToken && ex.divarToken === item.divarToken) ||
-              (ex.title === item.title && ex.address === item.address)
-          );
-
-          if (!existsInExcel) {
-            newlyAddedItems.push(item);
-          }
-        }
-      }
-      alert.notifiedItemIds = Array.from(notifiedIds);
-    }
-
-    if (newlyAddedItems.length > 0) {
+  const commitAutoAddedItems = useCallback(
+    (itemsToAdd: RealEstateItem[], updatedAlerts: DivarAlert[]) => {
       const startId = excelData.length > 0 ? Math.max(...excelData.map((i) => i.id)) : 0;
-      let curRow = excelData.length;
-      const formattedNewItems: RealEstateItem[] = newlyAddedItems.map((item, idx) => ({
+      const curRow = excelData.length;
+      const formattedNewItems: RealEstateItem[] = itemsToAdd.map((item, idx) => ({
         ...item,
         id: startId + idx + 1,
         rowNumber: curRow + idx + 1,
@@ -1038,6 +1085,7 @@ export default function App() {
       const newExcelData = [...formattedNewItems, ...excelData];
       setExcelData(newExcelData);
       setHasExcelModifications(true);
+      setDivarAlerts(updatedAlerts);
       if (activeSharedUserId) {
         persistActiveDashboard({
           excelData: newExcelData,
@@ -1056,19 +1104,83 @@ export default function App() {
 
       playNotificationChime();
       showToast(
-        `🔔 گوش‌به‌زنگ: ${toPersianDigits(newlyAddedItems.length)} ملک منطبق در دیوار پیدا و خودکار به جدول اکسل اضافه شد!`,
+        `🔔 گوش‌به‌زنگ: ${toPersianDigits(itemsToAdd.length)} ملک منطبق در دیوار پیدا و به جدول اکسل اضافه شد!`,
         'success'
       );
 
-      if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && itemsToAdd[0]) {
         new Notification('گوش‌به‌زنگ دیوار: ملک جدید به اکسل اضافه شد', {
-          body: `${newlyAddedItems[0].title} مطابق فیلترهای گوش‌به‌زنگ شما پیدا شد.`,
+          body: `${itemsToAdd[0].title} مطابق فیلترهای گوش‌به‌زنگ شما پیدا شد.`,
         });
       }
+    },
+    [excelData, activeSharedUserId, persistActiveDashboard, persistPersonalDashboard, showToast]
+  );
+
+  // Automated matching and auto-add to Excel for alerts with autoAddToExcel: true (immutable updates)
+  useEffect(() => {
+    if (divarAlerts.length === 0 || divarData.length === 0 || pendingAutoAddConfirm) return;
+
+    const activeAutoExcelAlerts = divarAlerts.filter((a) => a.enabled && a.autoAddToExcel);
+    if (activeAutoExcelAlerts.length === 0) return;
+
+    const newlyAddedItems: RealEstateItem[] = [];
+    const queuedKeys = new Set<string>();
+    let alertsUpdated = false;
+
+    const updatedAlerts: DivarAlert[] = divarAlerts.map((alert) => {
+      if (!alert.enabled || !alert.autoAddToExcel) return alert;
+
+      const notifiedIds = new Set(alert.notifiedItemIds || []);
+      const matchingItems = divarData.filter((item) => matchItemWithAlert(item, alert));
+      let thisAlertChanged = false;
+
+      for (const item of matchingItems) {
+        const itemKey = item.divarToken || String(item.id);
+        if (!notifiedIds.has(itemKey)) {
+          notifiedIds.add(itemKey);
+          thisAlertChanged = true;
+          alertsUpdated = true;
+
+          const existsInExcel = excelData.some(
+            (ex) =>
+              (ex.divarToken && item.divarToken && ex.divarToken === item.divarToken) ||
+              (ex.title === item.title && ex.address === item.address)
+          );
+
+          if (!existsInExcel && !queuedKeys.has(itemKey)) {
+            queuedKeys.add(itemKey);
+            newlyAddedItems.push(item);
+          }
+        }
+      }
+
+      if (!thisAlertChanged) return alert;
+      return {
+        ...alert,
+        notifiedItemIds: Array.from(notifiedIds),
+      };
+    });
+
+    if (newlyAddedItems.length > 10) {
+      setPendingAutoAddConfirm({
+        items: newlyAddedItems,
+        updatedAlerts,
+      });
+    } else if (newlyAddedItems.length > 0) {
+      commitAutoAddedItems(newlyAddedItems, updatedAlerts);
     } else if (alertsUpdated) {
+      setDivarAlerts(updatedAlerts);
       persistPersonalDashboard({ divarAlerts: updatedAlerts });
     }
-  }, [divarData, divarAlerts, excelData, activeSharedUserId, persistActiveDashboard, persistPersonalDashboard, showToast]);
+  }, [
+    divarData,
+    divarAlerts,
+    excelData,
+    pendingAutoAddConfirm,
+    commitAutoAddedItems,
+    persistPersonalDashboard,
+  ]);
 
   // SCREEN 1: LOGIN PAGE (If user is not logged in)
   if (!currentUser || currentScreen === 'login') {
@@ -1141,7 +1253,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
-                setActiveSharedUserId(null);
+                setActiveSharedTarget(null);
                 showToast('به داشبورد شخصی خود بازگشتید.', 'success');
               }}
               className="w-full sm:w-auto px-4 py-2 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 active:scale-95 text-slate-800 dark:text-slate-100 rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-700 cursor-pointer shadow-2xs transition-all text-center"
@@ -1272,11 +1384,11 @@ export default function App() {
         </div>
       </main>
 
-      {/* Authentic Telegram-style Floating Action Button (FAB) at the bottom corner */}
+      {/* Floating Action Button (FAB) at the bottom corner */}
       {currentMode === 'excel' && canAddProperty ? (
         <div className="fixed bottom-6 left-6 z-40 animate-in zoom-in-75 duration-200">
           <button
-            id="telegram-fab-add-property"
+            id="fab-add-property"
             onClick={handleOpenAddPropertyModal}
             className="group relative flex items-center justify-center w-14 h-14 sm:w-15 sm:h-15 rounded-full bg-linear-to-tr from-emerald-600 via-emerald-500 to-teal-500 hover:from-emerald-500 hover:to-teal-400 active:scale-90 text-white shadow-xl shadow-emerald-700/40 hover:shadow-2xl hover:shadow-emerald-700/60 transition-all duration-200 cursor-pointer border-2 border-white/50"
             title="افزودن ملک جدید"
@@ -1284,7 +1396,6 @@ export default function App() {
           >
             <Plus className="w-7 h-7 sm:w-8 sm:h-8 stroke-[2.8] transition-transform duration-200 group-hover:rotate-90" />
 
-            {/* Telegram-style floating label badge on desktop hover */}
             <span className="hidden sm:group-hover:inline-flex absolute right-full mr-3.5 px-3 py-1.5 rounded-xl bg-slate-900/95 text-white text-xs font-bold whitespace-nowrap shadow-xl backdrop-blur-xs border border-slate-700 pointer-events-none animate-in fade-in">
               + افزودن ملک جدید
             </span>
@@ -1293,7 +1404,7 @@ export default function App() {
       ) : currentMode === 'divar' ? (
         <div className="fixed bottom-6 left-6 z-40 animate-in zoom-in-75 duration-200">
           <button
-            id="telegram-fab-divar-alerts"
+            id="fab-divar-alerts"
             onClick={() => setIsAlertsModalOpen(true)}
             className="group relative flex items-center justify-center w-14 h-14 sm:w-15 sm:h-15 rounded-full bg-linear-to-tr from-amber-500 via-red-500 to-rose-600 hover:from-amber-400 hover:to-red-500 active:scale-90 text-white shadow-xl shadow-red-700/35 hover:shadow-2xl transition-all duration-200 cursor-pointer border-2 border-white/50"
             title="تنظیم گوش‌به‌زنگ و اعلان آگهی‌های دیوار"
@@ -1336,6 +1447,7 @@ export default function App() {
           onCreateDashboard={handleCreateDashboard}
           onRenameDashboard={handleRenameDashboard}
           onDeleteDashboard={handleDeleteDashboard}
+          onToggleDashboardShared={handleToggleDashboardShared}
           onUploadExcel={() => {
             setIsHamburgerOpen(false);
             setShowExcelDropzone(true);
@@ -1352,6 +1464,7 @@ export default function App() {
           onDeleteAccountMember={handleDeleteAccountMember}
           sharedExcels={sharedExcels}
           activeSharedUserId={activeSharedUserId}
+          activeSharedDashboardId={activeSharedDashboardId}
           onSelectSharedExcel={handleSelectSharedExcel}
           onOpenAdminPanel={
             canSeeAdminPanel
@@ -1494,6 +1607,122 @@ export default function App() {
                 type="button"
                 onClick={() => setPropertyToDelete(null)}
                 className="flex-1 py-3 px-4 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 active:scale-98 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-semibold transition-all cursor-pointer text-center"
+              >
+                انصراف
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Excel Import Replace vs Append Confirmation Modal */}
+      {pendingExcelImport && (
+        <div
+          className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200"
+          onClick={() => setPendingExcelImport(null)}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-100 dark:border-slate-800 text-right animate-in zoom-in-95 duration-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-14 h-14 rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto mb-4 border border-emerald-100 dark:border-emerald-800/60 shadow-sm">
+              <FileSpreadsheet className="w-7 h-7" />
+            </div>
+
+            <h3 className="text-base font-black text-slate-900 dark:text-slate-100 text-center mb-2">
+              نحوه ورود اطلاعات اکسل
+            </h3>
+
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed text-center mb-5">
+              این داشبورد در حال حاضر دارای {toPersianDigits(excelData.length)} ملک است. فایل «{pendingExcelImport.fileName}» ({toPersianDigits(pendingExcelImport.stats.imported)} ردیف معتبر) جایگزین املاک فعلی شود یا به آن‌ها اضافه گردد؟
+            </p>
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = pendingExcelImport;
+                  setPendingExcelImport(null);
+                  applyExcelImport(target.items, target.fileName, target.stats, 'replace');
+                }}
+                className="flex-1 py-2.5 px-3 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
+              >
+                جایگزین کردن
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const target = pendingExcelImport;
+                  setPendingExcelImport(null);
+                  applyExcelImport(target.items, target.fileName, target.stats, 'append');
+                }}
+                className="flex-1 py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
+              >
+                افزودن به موجود
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPendingExcelImport(null)}
+                className="py-2.5 px-4 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+              >
+                انصراف
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Divar Auto-Add > 10 Items Confirmation Modal */}
+      {pendingAutoAddConfirm && (
+        <div
+          className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200"
+          onClick={() => {
+            const { updatedAlerts } = pendingAutoAddConfirm;
+            setPendingAutoAddConfirm(null);
+            setDivarAlerts(updatedAlerts);
+            persistPersonalDashboard({ divarAlerts: updatedAlerts });
+          }}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-100 dark:border-slate-800 text-right animate-in zoom-in-95 duration-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-14 h-14 rounded-2xl bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto mb-4 border border-amber-100 dark:border-amber-800/60 shadow-sm">
+              <BellRing className="w-7 h-7" />
+            </div>
+
+            <h3 className="text-base font-black text-slate-900 dark:text-slate-100 text-center mb-2">
+              تایید افزودن خودکار به اکسل
+            </h3>
+
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed text-center mb-6">
+              گوش‌به‌زنگ دیوار {toPersianDigits(pendingAutoAddConfirm.items.length)} آگهی منطبق جدید پیدا کرده است. آیا مایلید همه این موارد به جدول اکسل اضافه شوند؟
+            </p>
+
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const { items, updatedAlerts } = pendingAutoAddConfirm;
+                  setPendingAutoAddConfirm(null);
+                  commitAutoAddedItems(items, updatedAlerts);
+                }}
+                className="flex-1 py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
+              >
+                بله، افزودن به اکسل
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const { updatedAlerts } = pendingAutoAddConfirm;
+                  setPendingAutoAddConfirm(null);
+                  setDivarAlerts(updatedAlerts);
+                  persistPersonalDashboard({ divarAlerts: updatedAlerts });
+                }}
+                className="flex-1 py-2.5 px-4 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
               >
                 انصراف
               </button>

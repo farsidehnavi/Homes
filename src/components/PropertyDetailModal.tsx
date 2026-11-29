@@ -280,49 +280,35 @@ export const PropertyDetailModal: React.FC<PropertyDetailModalProps> = ({
         }`}
       >
         {isRent ? (
-          <>
-            <div className="space-y-1">
-              <span className="text-2xs font-semibold text-blue-700 dark:text-blue-300 uppercase tracking-wide">
-                شرایط رهن و اجاره در دیوار:
-              </span>
-              <div className="flex flex-wrap items-center gap-3">
-                <div>
-                  <span className="text-xs text-slate-500 dark:text-slate-400 block">مبلغ ودیعه / رهن:</span>
-                  <span className="text-lg sm:text-xl font-black text-blue-900 dark:text-blue-200">
-                    {item.deposit && item.deposit > 0
-                      ? `${formatPrice(item.deposit)} تومان`
-                      : item.depositText || 'توافقی'}
-                  </span>
-                </div>
-                <div className="h-8 w-px bg-blue-200 dark:bg-blue-800 hidden sm:block" />
-                <div>
-                  <span className="text-xs text-slate-500 dark:text-slate-400 block">اجاره ماهیانه:</span>
-                  <span className="text-lg sm:text-xl font-black text-blue-900 dark:text-blue-200">
-                    {item.rent && item.rent > 0
-                      ? `${formatPrice(item.rent)} تومان`
-                      : item.rentText || 'توافقی'}
-                  </span>
-                </div>
+          <div className="space-y-1 w-full">
+            <span className="text-2xs font-semibold text-blue-700 dark:text-blue-300 uppercase tracking-wide">
+              {item.source === 'divar' ? 'شرایط رهن و اجاره در دیوار:' : 'شرایط رهن و اجاره:'}
+            </span>
+            <div className="flex flex-wrap items-center gap-4">
+              <div>
+                <span className="text-xs text-slate-500 dark:text-slate-400 block">مبلغ ودیعه / رهن:</span>
+                <span className="text-lg sm:text-xl font-black text-blue-900 dark:text-blue-200">
+                  {item.deposit && item.deposit > 0
+                    ? `${formatPrice(item.deposit)} تومان`
+                    : item.depositText || 'توافقی'}
+                </span>
+              </div>
+              <div className="h-8 w-px bg-blue-200 dark:bg-blue-800 hidden sm:block" />
+              <div>
+                <span className="text-xs text-slate-500 dark:text-slate-400 block">اجاره ماهیانه:</span>
+                <span className="text-lg sm:text-xl font-black text-blue-900 dark:text-blue-200">
+                  {item.rent && item.rent > 0
+                    ? `${formatPrice(item.rent)} تومان`
+                    : item.rentText || 'توافقی'}
+                </span>
               </div>
             </div>
-
-            <div className="bg-white/80 dark:bg-slate-900/80 backdrop-blur-xs px-4 py-2.5 rounded-xl border border-blue-100 dark:border-blue-800/60 text-right space-y-0.5">
-              <span className="text-2xs text-slate-500 dark:text-slate-400 block">متراژ ملک:</span>
-              <span className="text-base font-bold text-slate-900 dark:text-slate-100">
-                {item.area && item.area > 0 ? `${fmt(item.area)} متر مربع` : 'نامشخص'}
-              </span>
-              {item.buildingArea && item.landArea && item.buildingArea !== item.landArea && (
-                <span className="text-2xs text-slate-500 dark:text-slate-400 block mt-0.5 font-medium">
-                  زیربنا: {fmt(item.buildingArea)} متر مربع
-                </span>
-              )}
-            </div>
-          </>
+          </div>
         ) : (
           <>
             <div className="space-y-0.5">
               <span className="text-2xs font-semibold text-emerald-700 dark:text-emerald-300 uppercase tracking-wide">
-                قیمت کل در دیوار:
+                {item.source === 'divar' ? 'قیمت کل در دیوار:' : 'قیمت کل:'}
               </span>
               <div className="text-xl sm:text-2xl font-black text-emerald-900 dark:text-emerald-200">
                 {item.price > 0 ? `${formatPrice(item.price)} تومان` : item.priceText || 'توافقی'}
@@ -344,11 +330,6 @@ export const PropertyDetailModal: React.FC<PropertyDetailModalProps> = ({
                     ? `${formatPrice(item.pricePerMeter)} تومان`
                     : `${formatPrice(Math.round(item.price! / item.area!))} تومان`}
                 </span>
-                {item.area && item.area > 0 && (
-                  <span className="text-2xs text-slate-500 dark:text-slate-400 block">
-                    متراژ کل: {fmt(item.area)} متر
-                  </span>
-                )}
               </div>
             )}
           </>

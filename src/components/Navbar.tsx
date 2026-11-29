@@ -63,12 +63,12 @@ export const Navbar: React.FC<NavbarProps> = ({
               <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl overflow-hidden bg-[#FAF7F0] dark:bg-[#0F1A30] border border-[#B8924A]/35 dark:border-[#C9A45C]/40 shadow-xs shrink-0 flex items-center justify-center">
                 <img
                   src="/assets/aistudio/mansio-mark-light_36c00c16.svg"
-                  alt="Mansio"
+                  alt="املاک نجف‌آباد"
                   className="w-full h-full object-contain p-1 dark:hidden"
                 />
                 <img
                   src="/assets/aistudio/mansio-mark-dark_a14f9c49.svg"
-                  alt="Mansio"
+                  alt="املاک نجف‌آباد"
                   className="w-full h-full object-cover hidden dark:block"
                 />
               </div>

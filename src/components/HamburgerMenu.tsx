@@ -17,19 +17,20 @@ import {
   UserPlus,
   Users,
   Eye,
-  Lock,
-  ChevronDown,
-  ChevronUp,
+  EyeOff,
   MapPin,
   Moon,
   Sun,
+  Share2,
 } from 'lucide-react';
 import { AppUser, UserDashboard } from '../types';
 import { toPersianDigits } from '../utils/formatters';
+import { validateUsername, MIN_PASSWORD_LENGTH } from '../utils/userStorage';
 import { UserCustomizationModal } from './UserCustomizationModal';
 
 export interface SharedExcelOption {
   userId: string;
+  dashboardId: string;
   ownerName: string;
   title: string;
   itemCount: number;
@@ -48,9 +49,10 @@ interface HamburgerMenuProps {
   dashboards: UserDashboard[];
   activeDashboardId: string;
   onSelectDashboard: (dashboardId: string) => void;
-  onCreateDashboard: (title?: string) => void;
-  onRenameDashboard: (dashboardId: string, newTitle: string) => void;
+  onCreateDashboard: (title?: string) => { success: boolean; message?: string } | void;
+  onRenameDashboard: (dashboardId: string, newTitle: string) => { success: boolean; message?: string } | void;
   onDeleteDashboard?: (dashboardId: string) => void;
+  onToggleDashboardShared?: (dashboardId: string) => void;
   onOpenAdminPanel?: () => void;
   onLogout: () => void;
   onUploadExcel?: () => void;
@@ -58,19 +60,17 @@ interface HamburgerMenuProps {
   excelItemCount?: number;
   hasExcelModifications?: boolean;
   allUsers?: AppUser[];
-  onUpdateUser?: (userId: string, updates: Partial<AppUser>) => void;
+  onUpdateUser?: (userId: string, updates: Partial<AppUser> & { newPassword?: string }) => Promise<void> | void;
   onCreateAccountMember?: (data: {
     username: string;
     password: string;
     displayName: string;
-  }) => void;
+  }) => Promise<{ success: boolean; message?: string }> | void;
   onDeleteAccountMember?: (memberId: string) => void;
-  adminDashboard?: UserDashboard | null;
-  isViewingAdminSharedExcel?: boolean;
-  onSelectAdminSharedExcel?: () => void;
   sharedExcels?: SharedExcelOption[];
   activeSharedUserId?: string | null;
-  onSelectSharedExcel?: (userId: string) => void;
+  activeSharedDashboardId?: string | null;
+  onSelectSharedExcel?: (userId: string, dashboardId: string) => void;
   activeView?: 'cards' | 'map';
   onSelectView?: (view: 'cards' | 'map') => void;
   isDarkMode?: boolean;
@@ -91,6 +91,7 @@ export const HamburgerMenu: React.FC<HamburgerMenuProps> = ({
   onCreateDashboard,
   onRenameDashboard,
   onDeleteDashboard,
+  onToggleDashboardShared,
   onOpenAdminPanel,
   onLogout,
   onUploadExcel,
@@ -101,11 +102,9 @@ export const HamburgerMenu: React.FC<HamburgerMenuProps> = ({
   onUpdateUser,
   onCreateAccountMember,
   onDeleteAccountMember,
-  adminDashboard,
-  isViewingAdminSharedExcel = false,
-  onSelectAdminSharedExcel,
   sharedExcels = [],
   activeSharedUserId,
+  activeSharedDashboardId,
   onSelectSharedExcel,
   activeView = 'cards',
   onSelectView,
@@ -117,6 +116,7 @@ export const HamburgerMenu: React.FC<HamburgerMenuProps> = ({
   const [editTitle, setEditTitle] = useState('');
   const [isCreatingNew, setIsCreatingNew] = useState(false);
   const [newTitle, setNewTitle] = useState('');
+  const [dashboardError, setDashboardError] = useState('');
   const [dashboardToDelete, setDashboardToDelete] = useState<UserDashboard | null>(null);
   const [memberToDelete, setMemberToDelete] = useState<AppUser | null>(null);
 
@@ -124,6 +124,7 @@ export const HamburgerMenu: React.FC<HamburgerMenuProps> = ({
   const [showAddMemberForm, setShowAddMemberForm] = useState(false);
   const [newMemberUsername, setNewMemberUsername] = useState('');
   const [newMemberPassword, setNewMemberPassword] = useState('');
+  const [showNewMemberPassword, setShowNewMemberPassword] = useState(false);
   const [newMemberDisplayName, setNewMemberDisplayName] = useState('');
   const [memberError, setMemberError] = useState('');
 
@@ -159,44 +160,63 @@ export const HamburgerMenu: React.FC<HamburgerMenuProps> = ({
       : allUsers.filter((u) => u.id !== currentUser.id && u.username !== 'hesam');
 
   const handleStartRename = (dash: UserDashboard) => {
+    setDashboardError('');
     setEditingId(dash.id);
     setEditTitle(dash.title);
   };
 
   const handleSaveRename = (dashboardId: string) => {
-    if (editTitle.trim()) {
-      onRenameDashboard(dashboardId, editTitle.trim());
+    setDashboardError('');
+    const res = onRenameDashboard(dashboardId, editTitle);
+    if (res && res.success === false) {
+      setDashboardError(res.message || 'خطا در تغییر نام داشبورد.');
+      return;
     }
     setEditingId(null);
   };
 
   const handleCreateNewSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onCreateDashboard(newTitle.trim() || undefined);
+    setDashboardError('');
+    const suppliedTitle = newTitle.trim() !== '' ? newTitle : undefined;
+    const res = onCreateDashboard(suppliedTitle);
+    if (res && res.success === false) {
+      setDashboardError(res.message || 'خطا در ایجاد داشبورد.');
+      return;
+    }
     setNewTitle('');
     setIsCreatingNew(false);
   };
 
-  const handleAddMemberSubmit = (e: React.FormEvent) => {
+  const handleAddMemberSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setMemberError('');
-    if (!newMemberUsername.trim()) {
-      setMemberError('لطفاً نام کاربری را وارد کنید.');
+
+    const uCheck = validateUsername(newMemberUsername);
+    if (!uCheck.valid) {
+      setMemberError(uCheck.message!);
       return;
     }
-    if (!newMemberPassword || newMemberPassword.trim().length < 2) {
-      setMemberError('رمز عبور باید حداقل ۲ کاراکتر باشد.');
+    if (!newMemberPassword || newMemberPassword.length < MIN_PASSWORD_LENGTH) {
+      setMemberError(
+        `رمز عبور باید حداقل ${toPersianDigits(MIN_PASSWORD_LENGTH)} کاراکتر باشد.`
+      );
       return;
     }
 
     if (onCreateAccountMember) {
-      onCreateAccountMember({
-        username: newMemberUsername.trim(),
-        password: newMemberPassword.trim(),
+      const res = await onCreateAccountMember({
+        username: newMemberUsername,
+        password: newMemberPassword,
         displayName: newMemberDisplayName.trim() || newMemberUsername.trim(),
       });
+      if (res && res.success === false) {
+        setMemberError(res.message || 'خطا در ایجاد کاربر.');
+        return;
+      }
       setNewMemberUsername('');
       setNewMemberPassword('');
+      setShowNewMemberPassword(false);
       setNewMemberDisplayName('');
       setShowAddMemberForm(false);
     }
@@ -222,21 +242,21 @@ export const HamburgerMenu: React.FC<HamburgerMenuProps> = ({
             <div className="w-10 h-10 rounded-2xl overflow-hidden bg-[#FAF7F0] dark:bg-[#0F1A30] border border-[#B8924A]/35 dark:border-[#C9A45C]/40 shadow-sm shrink-0 flex items-center justify-center">
               <img
                 src="/assets/aistudio/mansio-mark-light_36c00c16.svg"
-                alt="Mansio"
+                alt="املاک نجف‌آباد"
                 className="w-full h-full object-contain p-1 dark:hidden"
               />
               <img
                 src="/assets/aistudio/mansio-mark-dark_a14f9c49.svg"
-                alt="Mansio"
+                alt="املاک نجف‌آباد"
                 className="w-full h-full object-cover hidden dark:block"
               />
             </div>
             <div>
               <div className="text-sm font-black text-slate-900 dark:text-slate-100">
-                Mansio • منوی مدیریت
+                املاک نجف‌آباد • منوی مدیریت
               </div>
               <div className="text-2xs text-slate-500 dark:text-slate-400">
-                املاک نجف‌آباد • پنل یکپارچه
+                سامانه یکپارچه املاک شهرستان نجف‌آباد
               </div>
             </div>
           </div>
@@ -281,7 +301,7 @@ export const HamburgerMenu: React.FC<HamburgerMenuProps> = ({
                     {currentUser.role === 'superadmin' || currentUser.username === 'hesam'
                       ? 'مدیر کل ارشد سامانه'
                       : isAccountHead
-                      ? 'مدیر ارشد حساب (علی)'
+                      ? `مدیر ارشد حساب (${accountOwner?.displayName || currentUser.displayName})`
                       : 'همکار / مشاور املاک'}
                   </span>
                 </div>
@@ -511,16 +531,22 @@ export const HamburgerMenu: React.FC<HamburgerMenuProps> = ({
               </span>
             </div>
 
+            {dashboardError && (
+              <div className="text-2xs text-rose-700 dark:text-rose-300 font-bold bg-rose-50 dark:bg-rose-950/60 p-2 rounded-xl border border-rose-200 dark:border-rose-800">
+                {dashboardError}
+              </div>
+            )}
+
             {/* List of Personal Dashboards */}
             <div className="space-y-2">
               {dashboards.map((dash, idx) => {
-                const isActive = !activeSharedUserId && !isViewingAdminSharedExcel && dash.id === activeDashboardId;
+                const isActive = !activeSharedUserId && !activeSharedDashboardId && dash.id === activeDashboardId;
                 const isEditing = editingId === dash.id;
 
                 return (
                   <div
                     key={dash.id}
-                    className={`p-3 rounded-2xl border transition-all text-right ${
+                    className={`p-3 rounded-2xl border transition-all text-right space-y-2 ${
                       isActive
                         ? 'bg-emerald-50/80 dark:bg-emerald-950/40 border-emerald-500 ring-1 ring-emerald-500/20 shadow-xs'
                         : 'bg-white dark:bg-slate-800/70 border-slate-200 dark:border-slate-700/80 hover:border-slate-300 dark:hover:border-slate-600'
@@ -531,25 +557,34 @@ export const HamburgerMenu: React.FC<HamburgerMenuProps> = ({
                         <input
                           type="text"
                           value={editTitle}
-                          onChange={(e) => setEditTitle(e.target.value)}
+                          onChange={(e) => {
+                            setEditTitle(e.target.value);
+                            if (dashboardError) setDashboardError('');
+                          }}
                           className="flex-1 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-emerald-500 rounded-lg px-2 py-1 focus:outline-hidden text-right"
                           autoFocus
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') handleSaveRename(dash.id);
-                            if (e.key === 'Escape') setEditingId(null);
+                            if (e.key === 'Escape') {
+                              setEditingId(null);
+                              setDashboardError('');
+                            }
                           }}
                         />
                         <button
                           type="button"
                           onClick={() => handleSaveRename(dash.id)}
-                          className="p-1.5 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700"
+                          className="p-1.5 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 cursor-pointer"
                         >
                           <Check className="w-3.5 h-3.5" />
                         </button>
                         <button
                           type="button"
-                          onClick={() => setEditingId(null)}
-                          className="p-1.5 bg-slate-200 text-slate-600 rounded-lg hover:bg-slate-300"
+                          onClick={() => {
+                            setEditingId(null);
+                            setDashboardError('');
+                          }}
+                          className="p-1.5 bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 rounded-lg hover:bg-slate-300 dark:hover:bg-slate-600 cursor-pointer"
                         >
                           <X className="w-3.5 h-3.5" />
                         </button>
@@ -576,9 +611,9 @@ export const HamburgerMenu: React.FC<HamburgerMenuProps> = ({
 
                           <div className="min-w-0 flex-1">
                             <div className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate flex items-center gap-1.5">
-                              <span>{dash.title}</span>
+                              <span className="truncate">{dash.title}</span>
                               {isActive && (
-                                <span className="text-[10px] bg-emerald-100 dark:bg-emerald-900/70 text-emerald-800 dark:text-emerald-200 px-1.5 py-0.2 rounded font-semibold">
+                                <span className="text-[10px] bg-emerald-100 dark:bg-emerald-900/70 text-emerald-800 dark:text-emerald-200 px-1.5 py-0.2 rounded font-semibold shrink-0">
                                   فعال
                                 </span>
                               )}
@@ -593,7 +628,7 @@ export const HamburgerMenu: React.FC<HamburgerMenuProps> = ({
                           <button
                             type="button"
                             onClick={() => handleStartRename(dash)}
-                            className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+                            className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer"
                             title="تغییر نام داشبورد"
                           >
                             <Edit2 className="w-3.5 h-3.5" />
@@ -611,6 +646,40 @@ export const HamburgerMenu: React.FC<HamburgerMenuProps> = ({
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </div>
+                      </div>
+                    )}
+
+                    {/* Per-dashboard team sharing toggle */}
+                    {onToggleDashboardShared && !isEditing && (
+                      <div className="pt-1.5 border-t border-slate-100 dark:border-slate-700/70 flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={Boolean(dash.isSharedWithTeam)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleDashboardShared(dash.id);
+                          }}
+                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-all cursor-pointer ${
+                            dash.isSharedWithTeam
+                              ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 border-amber-300 dark:border-amber-700'
+                              : 'bg-slate-50 dark:bg-slate-900/50 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5">
+                            <Share2 className="w-3.5 h-3.5 shrink-0" />
+                            <span>اشتراک با همکاران</span>
+                          </span>
+                          <span
+                            className={`text-[10px] px-1.5 py-0.2 rounded-md font-bold ${
+                              dash.isSharedWithTeam
+                                ? 'bg-amber-200 dark:bg-amber-800/80 text-amber-950 dark:text-amber-100'
+                                : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {dash.isSharedWithTeam ? 'روشن' : 'خاموش'}
+                          </span>
+                        </button>
                       </div>
                     )}
                   </div>
@@ -631,7 +700,10 @@ export const HamburgerMenu: React.FC<HamburgerMenuProps> = ({
                   <input
                     type="text"
                     value={newTitle}
-                    onChange={(e) => setNewTitle(e.target.value)}
+                    onChange={(e) => {
+                      setNewTitle(e.target.value);
+                      if (dashboardError) setDashboardError('');
+                    }}
                     placeholder={`داشبورد ${toPersianDigits(dashboards.length + 1)}`}
                     className="flex-1 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-xl px-2.5 py-1.5 focus:border-emerald-500 focus:outline-hidden"
                     autoFocus
@@ -644,8 +716,11 @@ export const HamburgerMenu: React.FC<HamburgerMenuProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setIsCreatingNew(false)}
-                    className="p-1.5 text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl"
+                    onClick={() => {
+                      setIsCreatingNew(false);
+                      setDashboardError('');
+                    }}
+                    className="p-1.5 text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl cursor-pointer"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -654,7 +729,10 @@ export const HamburgerMenu: React.FC<HamburgerMenuProps> = ({
             ) : (
               <button
                 type="button"
-                onClick={() => setIsCreatingNew(true)}
+                onClick={() => {
+                  setDashboardError('');
+                  setIsCreatingNew(true);
+                }}
                 className="w-full py-2.5 px-3 border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-emerald-500 hover:bg-emerald-50/50 dark:hover:bg-emerald-950/30 rounded-2xl text-xs font-bold text-slate-700 dark:text-slate-300 hover:text-emerald-800 dark:hover:text-emerald-300 transition-all cursor-pointer flex items-center justify-center gap-1.5"
               >
                 <Plus className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
@@ -678,13 +756,15 @@ export const HamburgerMenu: React.FC<HamburgerMenuProps> = ({
 
               <div className="space-y-2">
                 {sharedExcels.map((shared) => {
-                  const isCurrent = activeSharedUserId === shared.userId;
+                  const isCurrent =
+                    activeSharedUserId === shared.userId &&
+                    (!activeSharedDashboardId || activeSharedDashboardId === shared.dashboardId);
 
                   return (
                     <div
-                      key={shared.userId}
+                      key={`${shared.userId}-${shared.dashboardId}`}
                       onClick={() => {
-                        onSelectSharedExcel?.(shared.userId);
+                        onSelectSharedExcel?.(shared.userId, shared.dashboardId);
                         onClose();
                       }}
                       className={`p-3 rounded-2xl border transition-all text-right cursor-pointer flex items-center justify-between gap-2.5 ${
@@ -792,20 +872,36 @@ export const HamburgerMenu: React.FC<HamburgerMenuProps> = ({
                         <input
                           type="text"
                           value={newMemberUsername}
-                          onChange={(e) => setNewMemberUsername(e.target.value)}
-                          placeholder="نام کاربری (مثال: reza)"
-                          className="w-full text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-xl px-2.5 py-1.5 focus:border-emerald-500 focus:outline-hidden text-right"
+                          onChange={(e) => {
+                            setNewMemberUsername(e.target.value);
+                            if (memberError) setMemberError('');
+                          }}
+                          placeholder="نام کاربری (حروف کوچک، عدد، _ و .)"
+                          className="w-full text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-xl px-2.5 py-1.5 focus:border-emerald-500 focus:outline-hidden text-right font-mono"
                         />
                       </div>
 
-                      <div>
+                      <div className="relative">
                         <input
-                          type="text"
+                          type={showNewMemberPassword ? 'text' : 'password'}
                           value={newMemberPassword}
-                          onChange={(e) => setNewMemberPassword(e.target.value)}
-                          placeholder="رمز عبور (مثال: reza)"
-                          className="w-full text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-xl px-2.5 py-1.5 focus:border-emerald-500 focus:outline-hidden text-right font-mono"
+                          onChange={(e) => {
+                            setNewMemberPassword(e.target.value);
+                            if (memberError) setMemberError('');
+                          }}
+                          placeholder="رمز عبور (حداقل ۶ کاراکتر)"
+                          autoComplete="new-password"
+                          className="w-full text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-xl pr-2.5 pl-9 py-1.5 focus:border-emerald-500 focus:outline-hidden text-right font-mono"
                         />
+                        <button
+                          type="button"
+                          onClick={() => setShowNewMemberPassword((prev) => !prev)}
+                          className="absolute left-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-0.5 cursor-pointer"
+                          title={showNewMemberPassword ? 'مخفی‌سازی رمز' : 'نمایش رمز'}
+                          aria-label={showNewMemberPassword ? 'مخفی‌سازی رمز' : 'نمایش رمز'}
+                        >
+                          {showNewMemberPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
                       </div>
 
                       <div>

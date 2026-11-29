@@ -10,7 +10,11 @@ import { parseExcelFile, ExcelParseResult } from '../utils/excelUtils';
 import { RealEstateItem } from '../types';
 
 interface UploadDropzoneProps {
-  onDataLoaded: (items: RealEstateItem[], fileName: string) => void;
+  onDataLoaded: (
+    items: RealEstateItem[],
+    fileName: string,
+    stats: { imported: number; skipped: number }
+  ) => void;
   onLoadSampleData?: () => void;
   currentFileName?: string;
   totalLoadedItems?: number;
@@ -43,7 +47,10 @@ export const UploadDropzone: React.FC<UploadDropzoneProps> = ({
     try {
       const result: ExcelParseResult = await parseExcelFile(file);
       if (result.success && result.items.length > 0) {
-        onDataLoaded(result.items, result.fileName);
+        onDataLoaded(result.items, result.fileName, {
+          imported: result.items.length,
+          skipped: result.skippedRows || 0,
+        });
       } else {
         setErrorMessage(
           result.errorMessage || 'هیچ داده معتبری در فایل اکسل یافت نشد. لطفاً از شیت حاوی ستون‌های قیمت، متراژ و آدرس اطمینان حاصل کنید.'

@@ -234,6 +234,30 @@ export const PropertyMap: React.FC<PropertyMapProps> = ({
       {/* Leaflet Map Div */}
       <div ref={mapContainerRef} className="w-full h-full z-0" />
 
+      {/* Empty coordinates overlay */}
+      {validItems.length === 0 && (
+        <div className="absolute inset-0 z-[999] flex items-center justify-center p-4 bg-slate-900/45 backdrop-blur-xs">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-3xl p-6 max-w-md w-full text-center shadow-2xl space-y-4">
+            <div className="w-14 h-14 rounded-2xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/70 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto">
+              <MapPin className="w-7 h-7" />
+            </div>
+            <p className="text-sm font-bold text-slate-800 dark:text-slate-100 leading-relaxed">
+              هیچ‌کدام از املاک موقعیت ندارند. در ویرایش ملک، موقعیت را روی نقشه انتخاب کنید.
+            </p>
+            {onBackToList && (
+              <button
+                type="button"
+                onClick={onBackToList}
+                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer"
+              >
+                <ArrowRight className="w-4 h-4" />
+                <span>بازگشت به لیست املاک</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Selected Property Popup Card (Bottom Left / Bottom Center) */}
       {selectedProperty && (
         <div className="absolute bottom-6 right-6 left-6 sm:left-auto sm:w-96 z-[1001] animate-in slide-in-from-bottom-4 duration-200">

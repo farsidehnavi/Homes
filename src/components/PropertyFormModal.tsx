@@ -4,17 +4,8 @@ import {
   PlusCircle,
   Edit3,
   Building2,
-  Home,
   MapPin,
   Tag,
-  DollarSign,
-  Maximize2,
-  BedDouble,
-  Layers,
-  Clock,
-  Compass,
-  Palette,
-  FileCheck2,
   Car,
   Warehouse,
   ArrowUpDown,
@@ -23,54 +14,60 @@ import {
   Upload,
   Trash2,
   Star,
-  Plus,
   Link as LinkIcon,
   ChevronDown,
   ChevronUp,
   AlertCircle,
 } from 'lucide-react';
 import { RealEstateItem, TransactionType, PropertyType } from '../types';
-import { formatPrice } from '../utils/formatters';
+import { formatPrice, toEnglishDigits, toPersianDigits } from '../utils/formatters';
 import { LocationPickerMap } from './LocationPickerMap';
 
 interface PropertyFormModalProps {
   isOpen: boolean;
-  itemToEdit?: RealEstateItem | null; // null => Add mode; non-null => Edit mode
-  initialData?: RealEstateItem | null; // backward-compatible alias
+  itemToEdit?: RealEstateItem | null;
+  initialData?: RealEstateItem | null;
   onClose: () => void;
   onSave: (item: Partial<RealEstateItem>) => void;
   usePersianDigits: boolean;
 }
 
-const normalizeNumericInput = (raw: string, allowNegative = false): string => {
-  const ascii = raw
-    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 1776))
-    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 1632));
-
-  let cleaned = '';
-  for (let i = 0; i < ascii.length; i++) {
-    const ch = ascii[i];
-    if (ch >= '0' && ch <= '9') {
-      cleaned += ch;
-    } else if (allowNegative && ch === '-' && cleaned.length === 0) {
-      cleaned += ch;
-    }
-  }
-
-  if (cleaned.length > 1 && cleaned.startsWith('0')) {
-    cleaned = cleaned.replace(/^0+(?=\d)/, '');
-  } else if (cleaned.length > 2 && cleaned.startsWith('-0')) {
-    cleaned = '-' + cleaned.slice(1).replace(/^0+(?=\d)/, '');
-  }
-
-  return cleaned;
-};
+const MAX_PRICE_TOMAN = 10_000_000_000_000;
+const STRICT_NUMBER_REGEX = /^-?\d+(\.\d+)?$/;
 
 const cycleTriState = (val: boolean | undefined): boolean | undefined => {
   if (val === undefined) return true;
   if (val === true) return false;
   return undefined;
 };
+
+function parseStrictNumeric(raw: string): {
+  empty: boolean;
+  validNumber: boolean;
+  value?: number;
+} {
+  const normalized = toEnglishDigits(raw).replace(/,/g, '').trim();
+  if (normalized === '') {
+    return { empty: true, validNumber: true };
+  }
+  if (!STRICT_NUMBER_REGEX.test(normalized)) {
+    return { empty: false, validNumber: false };
+  }
+  const num = Number(normalized);
+  if (!Number.isFinite(num)) {
+    return { empty: false, validNumber: false };
+  }
+  return { empty: false, validNumber: true, value: num };
+}
+
+function isValidHttpImageUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
 
 export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
   isOpen,
@@ -107,12 +104,14 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
   // Image support
   const [images, setImages] = useState<string[]>([]);
   const [imageUrlInput, setImageUrlInput] = useState<string>('');
+  const [imageUrlError, setImageUrlError] = useState<string>('');
   const [showUrlInput, setShowUrlInput] = useState<boolean>(false);
 
   // Map location support
   const [latitude, setLatitude] = useState<number | undefined>(undefined);
   const [longitude, setLongitude] = useState<number | undefined>(undefined);
   const [isMapSectionOpen, setIsMapSectionOpen] = useState<boolean>(true);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [validationError, setValidationError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -129,7 +128,11 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
       setPrice(effectiveEditItem.price && effectiveEditItem.price > 0 ? String(effectiveEditItem.price) : '');
       setDeposit(effectiveEditItem.deposit && effectiveEditItem.deposit > 0 ? String(effectiveEditItem.deposit) : '');
       setRent(effectiveEditItem.rent && effectiveEditItem.rent > 0 ? String(effectiveEditItem.rent) : '');
-      setRooms(effectiveEditItem.rooms && effectiveEditItem.rooms > 0 ? String(effectiveEditItem.rooms) : '');
+      setRooms(
+        effectiveEditItem.rooms !== undefined && effectiveEditItem.rooms !== null
+          ? String(effectiveEditItem.rooms)
+          : ''
+      );
       setFloor(
         effectiveEditItem.floor !== undefined && effectiveEditItem.floor !== null
           ? String(effectiveEditItem.floor)
@@ -177,7 +180,6 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
           : [];
       setImages(existingImages);
     } else {
-      // Reset all fields empty for Add mode (no default values)
       setTitle('');
       setTransactionType('خرید و فروش');
       setPropertyType('');
@@ -202,18 +204,65 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
       setImages([]);
     }
     setImageUrlInput('');
+    setImageUrlError('');
     setShowUrlInput(false);
+    setFieldErrors({});
     setValidationError(null);
     setIsMapSectionOpen(true);
   }, [effectiveEditItem, isOpen]);
 
   if (!isOpen) return null;
 
-  const numArea = area.trim() !== '' ? Number(area) || 0 : 0;
-  const numPrice = price.trim() !== '' ? Number(price) || 0 : 0;
-  const numDeposit = deposit.trim() !== '' ? Number(deposit) || 0 : 0;
-  const numRent = rent.trim() !== '' ? Number(rent) || 0 : 0;
-  const pricePerMeter = numArea > 0 && numPrice > 0 ? Math.round(numPrice / numArea) : 0;
+  const parsedPricePreview = parseStrictNumeric(price);
+  const parsedAreaPreview = parseStrictNumeric(area);
+  const parsedDepositPreview = parseStrictNumeric(deposit);
+  const parsedRentPreview = parseStrictNumeric(rent);
+
+  const validNumArea =
+    !parsedAreaPreview.empty &&
+    parsedAreaPreview.validNumber &&
+    parsedAreaPreview.value !== undefined &&
+    parsedAreaPreview.value >= 1 &&
+    parsedAreaPreview.value <= 100000
+      ? parsedAreaPreview.value
+      : 0;
+  const validNumPrice =
+    !parsedPricePreview.empty &&
+    parsedPricePreview.validNumber &&
+    parsedPricePreview.value !== undefined &&
+    parsedPricePreview.value >= 0 &&
+    parsedPricePreview.value <= MAX_PRICE_TOMAN
+      ? parsedPricePreview.value
+      : 0;
+  const validNumDeposit =
+    !parsedDepositPreview.empty &&
+    parsedDepositPreview.validNumber &&
+    parsedDepositPreview.value !== undefined &&
+    parsedDepositPreview.value >= 0 &&
+    parsedDepositPreview.value <= MAX_PRICE_TOMAN
+      ? parsedDepositPreview.value
+      : 0;
+  const validNumRent =
+    !parsedRentPreview.empty &&
+    parsedRentPreview.validNumber &&
+    parsedRentPreview.value !== undefined &&
+    parsedRentPreview.value >= 0 &&
+    parsedRentPreview.value <= MAX_PRICE_TOMAN
+      ? parsedRentPreview.value
+      : 0;
+
+  const pricePerMeter =
+    validNumArea >= 1 && validNumPrice > 0 ? Math.round(validNumPrice / validNumArea) : 0;
+
+  const clearFieldError = (field: string) => {
+    setFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+    if (validationError) setValidationError(null);
+  };
 
   // Handle local image file upload
   const handleImageFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -237,21 +286,27 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
     }
   };
 
-  // Add image by URL
+  // Add image by URL (strictly http:// or https://)
   const handleAddImageUrl = () => {
     const url = imageUrlInput.trim();
-    if (!url) return;
+    if (!url) {
+      setImageUrlError('لینک عکس معتبر نیست');
+      return;
+    }
+    if (!isValidHttpImageUrl(url)) {
+      setImageUrlError('لینک عکس معتبر نیست');
+      return;
+    }
     setImages((prev) => [...prev, url]);
     setImageUrlInput('');
+    setImageUrlError('');
     setShowUrlInput(false);
   };
 
-  // Remove an image
   const handleRemoveImage = (index: number) => {
     setImages((prev) => prev.filter((_, i) => i !== index));
   };
 
-  // Make an image the primary cover image (move to index 0)
   const handleSetPrimaryImage = (index: number) => {
     if (index === 0) return;
     setImages((prev) => {
@@ -263,10 +318,115 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!address.trim() && !title.trim()) {
-      setValidationError('لطفاً عنوان یا آدرس ملک را وارد فرمایید.');
+    const errors: Record<string, string> = {};
+
+    if (!propertyType) {
+      errors.propertyType = 'لطفاً نوع ملک را انتخاب کنید.';
+    }
+
+    if (!title.trim() && !address.trim()) {
+      errors.titleOrAddress = 'وارد کردن حداقل عنوان یا آدرس ملک الزامی است.';
+    }
+
+    // Parse & validate numeric fields
+    const priceCheck = parseStrictNumeric(price);
+    const depositCheck = parseStrictNumeric(deposit);
+    const rentCheck = parseStrictNumeric(rent);
+    const areaCheck = parseStrictNumeric(area);
+    const roomsCheck = parseStrictNumeric(rooms);
+    const floorCheck = parseStrictNumeric(floor);
+    const totalFloorsCheck = parseStrictNumeric(totalFloors);
+    const builtYearCheck = parseStrictNumeric(builtYear);
+
+    if (transactionType === 'خرید و فروش') {
+      if (priceCheck.empty) {
+        errors.price = 'لطفاً قیمت ملک را وارد کنید.';
+      } else if (!priceCheck.validNumber) {
+        errors.price = 'فقط عدد معتبر وارد کنید.';
+      } else if (priceCheck.value! < 0) {
+        errors.price = 'قیمت نمی‌تواند منفی باشد.';
+      } else if (priceCheck.value! > MAX_PRICE_TOMAN) {
+        errors.price = 'قیمت باید حداکثر ۱۰,۰۰۰,۰۰۰,۰۰۰,۰۰۰ تومان باشد.';
+      }
+    } else {
+      if (depositCheck.empty && rentCheck.empty) {
+        errors.deposit = 'حداقل یکی از مبالغ رهن یا اجاره الزامی است.';
+        errors.rent = 'حداقل یکی از مبالغ رهن یا اجاره الزامی است.';
+      }
+      if (!depositCheck.empty) {
+        if (!depositCheck.validNumber) {
+          errors.deposit = 'فقط عدد معتبر وارد کنید.';
+        } else if (depositCheck.value! < 0) {
+          errors.deposit = 'مبلغ ودیعه نمی‌تواند منفی باشد.';
+        } else if (depositCheck.value! > MAX_PRICE_TOMAN) {
+          errors.deposit = 'مبلغ ودیعه نمی‌تواند از ۱۰,۰۰۰,۰۰۰,۰۰۰,۰۰۰ تومان بیشتر باشد.';
+        }
+      }
+      if (!rentCheck.empty) {
+        if (!rentCheck.validNumber) {
+          errors.rent = 'فقط عدد معتبر وارد کنید.';
+        } else if (rentCheck.value! < 0) {
+          errors.rent = 'مبلغ اجاره نمی‌تواند منفی باشد.';
+        } else if (rentCheck.value! > MAX_PRICE_TOMAN) {
+          errors.rent = 'مبلغ اجاره نمی‌تواند از ۱۰,۰۰۰,۰۰۰,۰۰۰,۰۰۰ تومان بیشتر باشد.';
+        }
+      }
+    }
+
+    if (!areaCheck.empty) {
+      if (!areaCheck.validNumber) {
+        errors.area = 'فقط عدد معتبر وارد کنید.';
+      } else if (areaCheck.value! < 0) {
+        errors.area = 'متراژ نمی‌تواند منفی باشد.';
+      } else if (areaCheck.value! < 1 || areaCheck.value! > 100000) {
+        errors.area = 'متراژ باید بین ۱ تا ۱۰۰٬۰۰۰ متر مربع باشد.';
+      }
+    }
+
+    if (!roomsCheck.empty) {
+      if (!roomsCheck.validNumber) {
+        errors.rooms = 'فقط عدد معتبر وارد کنید.';
+      } else if (roomsCheck.value! < 0 || roomsCheck.value! > 20 || !Number.isInteger(roomsCheck.value!)) {
+        errors.rooms = 'تعداد اتاق باید عدد صحیح بین ۰ تا ۲۰ باشد.';
+      }
+    }
+
+    if (!floorCheck.empty) {
+      if (!floorCheck.validNumber) {
+        errors.floor = 'فقط عدد معتبر وارد کنید.';
+      } else if (floorCheck.value! < 0 || floorCheck.value! > 100 || !Number.isInteger(floorCheck.value!)) {
+        errors.floor = 'شماره طبقه باید عدد صحیح بین ۰ تا ۱۰۰ باشد.';
+      }
+    }
+
+    if (!totalFloorsCheck.empty) {
+      if (!totalFloorsCheck.validNumber) {
+        errors.totalFloors = 'فقط عدد معتبر وارد کنید.';
+      } else if (totalFloorsCheck.value! < 0 || totalFloorsCheck.value! > 100 || !Number.isInteger(totalFloorsCheck.value!)) {
+        errors.totalFloors = 'کل طبقات باید عدد صحیح بین ۰ تا ۱۰۰ باشد.';
+      }
+    }
+
+    if (!builtYearCheck.empty) {
+      if (!builtYearCheck.validNumber || !Number.isInteger(builtYearCheck.value!)) {
+        errors.builtYear = 'فقط عدد سال معتبر وارد کنید.';
+      } else {
+        const y = builtYearCheck.value!;
+        const isShamsi = y >= 1300 && y <= 1450;
+        const isGregorian = y >= 1900 && y <= 2100;
+        if (!isShamsi && !isGregorian) {
+          errors.builtYear = 'سال ساخت باید بین ۱۳۰۰ تا ۱۴۵۰ (شمسی) یا ۱۹۰۰ تا ۲۱۰۰ (میلادی) باشد.';
+        }
+      }
+    }
+
+    if (Object.keys(errors).length > 0) {
+      setFieldErrors(errors);
+      setValidationError('لطفاً خطاهای مشخص‌شده در فرم را برطرف کنید.');
       return;
     }
+
+    setFieldErrors({});
     setValidationError(null);
 
     const hasValidLocation =
@@ -275,22 +435,29 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
       !isNaN(latitude) &&
       !isNaN(longitude);
 
-    const parsedFloor =
-      floor.trim() !== '' && floor.trim() !== '-' && !isNaN(Number(floor)) ? Number(floor) : undefined;
+    const parsedPrice = !priceCheck.empty && priceCheck.validNumber ? Math.round(priceCheck.value!) : 0;
+    const parsedDeposit = !depositCheck.empty && depositCheck.validNumber ? Math.round(depositCheck.value!) : 0;
+    const parsedRent = !rentCheck.empty && rentCheck.validNumber ? Math.round(rentCheck.value!) : 0;
+    const parsedArea = !areaCheck.empty && areaCheck.validNumber ? areaCheck.value! : undefined;
+    const parsedRooms = !roomsCheck.empty && roomsCheck.validNumber ? roomsCheck.value! : undefined;
+    const parsedFloor = !floorCheck.empty && floorCheck.validNumber ? floorCheck.value! : undefined;
     const parsedTotalFloors =
-      totalFloors.trim() !== '' && !isNaN(Number(totalFloors)) ? Number(totalFloors) : undefined;
-    const parsedRooms = rooms !== '' && !isNaN(Number(rooms)) ? Number(rooms) : undefined;
+      !totalFloorsCheck.empty && totalFloorsCheck.validNumber ? totalFloorsCheck.value! : undefined;
     const parsedBuiltYear =
-      builtYear.trim() !== '' && !isNaN(Number(builtYear)) ? Number(builtYear) : undefined;
-    const parsedArea = area.trim() !== '' && !isNaN(Number(area)) ? Number(area) : undefined;
+      !builtYearCheck.empty && builtYearCheck.validNumber ? builtYearCheck.value! : undefined;
+
+    const computedPricePerMeter =
+      transactionType === 'خرید و فروش' && parsedPrice > 0 && parsedArea !== undefined && parsedArea >= 1
+        ? Math.round(parsedPrice / parsedArea)
+        : 0;
 
     const computedAge =
       parsedBuiltYear !== undefined
-        ? parsedBuiltYear > 1300 && parsedBuiltYear <= 1500
+        ? parsedBuiltYear >= 1300 && parsedBuiltYear <= 1450
           ? Math.max(0, 1403 - parsedBuiltYear)
-          : parsedBuiltYear > 1900
+          : parsedBuiltYear >= 1900
           ? Math.max(0, 2025 - parsedBuiltYear)
-          : parsedBuiltYear
+          : undefined
         : undefined;
 
     const fallbackTitle = [propertyType, district.trim() || address.trim()].filter(Boolean).join(' در ');
@@ -299,7 +466,7 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
       title: title.trim() || fallbackTitle || 'ملک جدید',
       address: address.trim() || (district.trim() ? `نجف‌آباد، ${district.trim()}` : ''),
       district: district.trim() || undefined,
-      propertyType: propertyType || '',
+      propertyType,
       transactionType,
       area: parsedArea,
       rooms: parsedRooms,
@@ -313,19 +480,25 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
       hasParking,
       hasElevator,
       hasStorage,
-      price: transactionType === 'خرید و فروش' ? numPrice : 0,
-      pricePerMeter: transactionType === 'خرید و فروش' ? pricePerMeter : 0,
-      deposit: transactionType === 'رهن و اجاره' ? numDeposit : 0,
-      rent: transactionType === 'رهن و اجاره' ? numRent : 0,
-      depositText: transactionType === 'رهن و اجاره' && numDeposit > 0 ? `${formatPrice(numDeposit)} تومان` : undefined,
-      rentText: transactionType === 'رهن و اجاره' && numRent > 0 ? `${formatPrice(numRent)} تومان` : undefined,
+      price: transactionType === 'خرید و فروش' ? parsedPrice : 0,
+      pricePerMeter: transactionType === 'خرید و فروش' ? computedPricePerMeter : 0,
+      deposit: transactionType === 'رهن و اجاره' ? parsedDeposit : 0,
+      rent: transactionType === 'رهن و اجاره' ? parsedRent : 0,
+      depositText:
+        transactionType === 'رهن و اجاره' && parsedDeposit > 0
+          ? `${formatPrice(parsedDeposit)} تومان`
+          : undefined,
+      rentText:
+        transactionType === 'رهن و اجاره' && parsedRent > 0
+          ? `${formatPrice(parsedRent)} تومان`
+          : undefined,
       priceText:
         transactionType === 'خرید و فروش'
-          ? numPrice > 0
-            ? `${formatPrice(numPrice)} تومان`
+          ? parsedPrice > 0
+            ? `${formatPrice(parsedPrice)} تومان`
             : undefined
-          : numDeposit > 0 || numRent > 0
-          ? `ودیعه: ${(numDeposit / 1000000).toLocaleString('fa-IR')} م • اجاره: ${(numRent / 1000000).toLocaleString('fa-IR')} م`
+          : parsedDeposit > 0 || parsedRent > 0
+          ? `ودیعه: ${(parsedDeposit / 1000000).toLocaleString('fa-IR')} م • اجاره: ${(parsedRent / 1000000).toLocaleString('fa-IR')} م`
           : undefined,
       imageUrl: images.length > 0 ? images[0] : undefined,
       images: images.length > 0 ? images : undefined,
@@ -362,13 +535,14 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
               </h2>
               <p className="text-2xs text-slate-400 dark:text-slate-500">
                 {isEdit
-                  ? `ویرایش ردیف ${effectiveEditItem?.rowNumber || ''} — امکان ویرایش مشخصات، موقعیت روی نقشه، تصاویر و خروجی اکسل`
+                  ? `ویرایش ردیف ${effectiveEditItem?.rowNumber ? toPersianDigits(effectiveEditItem.rowNumber) : ''} — امکان ویرایش مشخصات، موقعیت روی نقشه، تصاویر و خروجی اکسل`
                   : 'مشخصات، موقعیت روی نقشه و تصاویر ملک را ثبت کنید تا به جدول اضافه و در اکسل خروجی گرفته شود'}
               </p>
             </div>
           </div>
 
           <button
+            type="button"
             onClick={onClose}
             className="p-1.5 rounded-xl hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors cursor-pointer"
           >
@@ -384,6 +558,7 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
               <span>{validationError}</span>
             </div>
           )}
+
           {/* IMAGE UPLOAD & GALLERY SECTION */}
           <div className="bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 rounded-2xl p-4 space-y-3">
             <div className="flex items-center justify-between flex-wrap gap-2">
@@ -392,7 +567,7 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
                 <span>تصاویر ملک:</span>
                 {images.length > 0 && (
                   <span className="text-2xs font-normal text-slate-500 dark:text-slate-400">
-                    ({images.length} تصویر ثبت شده)
+                    ({toPersianDigits(images.length)} تصویر ثبت شده)
                   </span>
                 )}
               </label>
@@ -409,7 +584,10 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => setShowUrlInput(!showUrlInput)}
+                  onClick={() => {
+                    setShowUrlInput(!showUrlInput);
+                    setImageUrlError('');
+                  }}
                   className="inline-flex items-center gap-1 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-2xs font-semibold px-2.5 py-1.5 rounded-xl transition-colors cursor-pointer"
                 >
                   <LinkIcon className="w-3 h-3 text-slate-500 dark:text-slate-400" />
@@ -418,7 +596,6 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
               </div>
             </div>
 
-            {/* Hidden File Input */}
             <input
               ref={fileInputRef}
               type="file"
@@ -428,27 +605,37 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
               className="hidden"
             />
 
-            {/* Optional URL Input field */}
             {showUrlInput && (
-              <div className="flex items-center gap-2 pt-1 animate-in fade-in">
-                <input
-                  type="url"
-                  value={imageUrlInput}
-                  onChange={(e) => setImageUrlInput(e.target.value)}
-                  placeholder="https://example.com/property-photo.jpg"
-                  className="flex-1 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 py-2 text-left dir-ltr focus:border-indigo-500 focus:outline-hidden"
-                />
-                <button
-                  type="button"
-                  onClick={handleAddImageUrl}
-                  className="bg-slate-800 dark:bg-indigo-600 hover:bg-slate-900 dark:hover:bg-indigo-500 text-white text-xs font-bold px-3.5 py-2 rounded-xl transition-colors cursor-pointer shrink-0"
-                >
-                  افزودن
-                </button>
+              <div className="space-y-1.5 pt-1 animate-in fade-in">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={imageUrlInput}
+                    onChange={(e) => {
+                      setImageUrlInput(e.target.value);
+                      if (imageUrlError) setImageUrlError('');
+                    }}
+                    placeholder="https://example.com/property-photo.jpg"
+                    className={`flex-1 text-xs bg-white dark:bg-slate-900 border text-slate-900 dark:text-slate-100 rounded-xl px-3 py-2 text-left dir-ltr focus:outline-hidden ${
+                      imageUrlError
+                        ? 'border-rose-400 focus:border-rose-500'
+                        : 'border-slate-200 dark:border-slate-700 focus:border-indigo-500'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddImageUrl}
+                    className="bg-slate-800 dark:bg-indigo-600 hover:bg-slate-900 dark:hover:bg-indigo-500 text-white text-xs font-bold px-3.5 py-2 rounded-xl transition-colors cursor-pointer shrink-0"
+                  >
+                    افزودن
+                  </button>
+                </div>
+                {imageUrlError && (
+                  <p className="text-2xs text-rose-600 dark:text-rose-400 font-semibold">{imageUrlError}</p>
+                )}
               </div>
             )}
 
-            {/* Image Preview Grid */}
             {images.length > 0 ? (
               <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2.5 pt-1">
                 {images.map((img, idx) => (
@@ -462,7 +649,6 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
                       className="w-full h-full object-cover"
                     />
 
-                    {/* Badge for cover / primary image */}
                     {idx === 0 ? (
                       <span className="absolute top-1 right-1 bg-emerald-600 text-white text-[9px] font-bold px-1.5 py-0.5 rounded shadow-xs flex items-center gap-0.5">
                         <Star className="w-2.5 h-2.5 fill-white" />
@@ -479,7 +665,6 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
                       </button>
                     )}
 
-                    {/* Delete button */}
                     <button
                       type="button"
                       onClick={() => handleRemoveImage(idx)}
@@ -507,13 +692,17 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
             )}
           </div>
 
-          {/* Transaction Type Selector (خرید و فروش vs رهن و اجاره) */}
+          {/* Transaction Type Selector */}
           <div className="space-y-1.5">
             <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block">نوع معامله:</label>
             <div className="grid grid-cols-2 gap-3">
               <button
                 type="button"
-                onClick={() => setTransactionType('خرید و فروش')}
+                onClick={() => {
+                  setTransactionType('خرید و فروش');
+                  clearFieldError('deposit');
+                  clearFieldError('rent');
+                }}
                 className={`flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
                   transactionType === 'خرید و فروش'
                     ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-500 text-emerald-800 dark:text-emerald-300 shadow-xs'
@@ -526,7 +715,10 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
 
               <button
                 type="button"
-                onClick={() => setTransactionType('رهن و اجاره')}
+                onClick={() => {
+                  setTransactionType('رهن و اجاره');
+                  clearFieldError('price');
+                }}
                 className={`flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
                   transactionType === 'رهن و اجاره'
                     ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-500 text-blue-800 dark:text-blue-300 shadow-xs'
@@ -548,19 +740,33 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
                 value={title}
                 onChange={(e) => {
                   setTitle(e.target.value);
-                  if (validationError) setValidationError(null);
+                  clearFieldError('titleOrAddress');
                 }}
                 placeholder="مثلاً: آپارتمان ۱۱۰ متری دو خواب در ویلاشهر"
-                className="w-full text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 py-2.5 focus:bg-white dark:focus:bg-slate-800 focus:border-indigo-500 focus:outline-hidden"
+                className={`w-full text-xs bg-slate-50 dark:bg-slate-800 border text-slate-900 dark:text-slate-100 rounded-xl px-3 py-2.5 focus:bg-white dark:focus:bg-slate-800 focus:outline-hidden ${
+                  fieldErrors.titleOrAddress
+                    ? 'border-rose-400 focus:border-rose-500'
+                    : 'border-slate-200 dark:border-slate-700 focus:border-indigo-500'
+                }`}
               />
+              {fieldErrors.titleOrAddress && (
+                <p className="text-2xs text-rose-600 dark:text-rose-400 font-semibold">{fieldErrors.titleOrAddress}</p>
+              )}
             </div>
 
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">نوع ملک:</label>
+              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">نوع ملک (الزامی):</label>
               <select
                 value={propertyType}
-                onChange={(e) => setPropertyType(e.target.value as PropertyType)}
-                className="w-full text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 py-2.5 focus:bg-white dark:focus:bg-slate-800 focus:border-indigo-500 focus:outline-hidden cursor-pointer"
+                onChange={(e) => {
+                  setPropertyType(e.target.value as PropertyType);
+                  clearFieldError('propertyType');
+                }}
+                className={`w-full text-xs bg-slate-50 dark:bg-slate-800 border text-slate-900 dark:text-slate-100 rounded-xl px-3 py-2.5 focus:bg-white dark:focus:bg-slate-800 focus:outline-hidden cursor-pointer ${
+                  fieldErrors.propertyType
+                    ? 'border-rose-400 focus:border-rose-500'
+                    : 'border-slate-200 dark:border-slate-700 focus:border-indigo-500'
+                }`}
               >
                 <option value="">انتخاب کنید...</option>
                 <option value="آپارتمان">آپارتمان</option>
@@ -569,6 +775,9 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
                 <option value="دوبلکس">دوبلکس</option>
                 <option value="زمین / کلنگی">زمین / کلنگی</option>
               </select>
+              {fieldErrors.propertyType && (
+                <p className="text-2xs text-rose-600 dark:text-rose-400 font-semibold">{fieldErrors.propertyType}</p>
+              )}
             </div>
           </div>
 
@@ -582,13 +791,24 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
                   inputMode="numeric"
                   dir="ltr"
                   value={price}
-                  onChange={(e) => setPrice(normalizeNumericInput(e.target.value))}
+                  onChange={(e) => {
+                    setPrice(toEnglishDigits(e.target.value));
+                    clearFieldError('price');
+                  }}
                   placeholder="مثلاً: 3500000000"
-                  className="w-full text-xs text-right bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 py-2 focus:border-emerald-500 focus:outline-hidden"
+                  className={`w-full text-xs text-right bg-white dark:bg-slate-900 border text-slate-900 dark:text-slate-100 rounded-xl px-3 py-2 focus:outline-hidden ${
+                    fieldErrors.price
+                      ? 'border-rose-400 focus:border-rose-500'
+                      : 'border-slate-200 dark:border-slate-700 focus:border-emerald-500'
+                  }`}
                 />
-                <span className="text-2xs text-emerald-700 dark:text-emerald-400 font-medium block">
-                  {numPrice > 0 ? `${formatPrice(numPrice)} تومان` : '—'}
-                </span>
+                {fieldErrors.price ? (
+                  <p className="text-2xs text-rose-600 dark:text-rose-400 font-semibold">{fieldErrors.price}</p>
+                ) : (
+                  <span className="text-2xs text-emerald-700 dark:text-emerald-400 font-medium block">
+                    {validNumPrice > 0 ? `${formatPrice(validNumPrice)} تومان` : ''}
+                  </span>
+                )}
               </div>
 
               <div className="space-y-1">
@@ -608,13 +828,25 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
                   inputMode="numeric"
                   dir="ltr"
                   value={deposit}
-                  onChange={(e) => setDeposit(normalizeNumericInput(e.target.value))}
+                  onChange={(e) => {
+                    setDeposit(toEnglishDigits(e.target.value));
+                    clearFieldError('deposit');
+                    clearFieldError('rent');
+                  }}
                   placeholder="مثلاً: 250000000"
-                  className="w-full text-xs text-right bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 py-2 focus:border-blue-500 focus:outline-hidden"
+                  className={`w-full text-xs text-right bg-white dark:bg-slate-900 border text-slate-900 dark:text-slate-100 rounded-xl px-3 py-2 focus:outline-hidden ${
+                    fieldErrors.deposit
+                      ? 'border-rose-400 focus:border-rose-500'
+                      : 'border-slate-200 dark:border-slate-700 focus:border-blue-500'
+                  }`}
                 />
-                <span className="text-2xs text-blue-700 dark:text-blue-400 font-medium block">
-                  {numDeposit > 0 ? `${formatPrice(numDeposit)} تومان` : '—'}
-                </span>
+                {fieldErrors.deposit ? (
+                  <p className="text-2xs text-rose-600 dark:text-rose-400 font-semibold">{fieldErrors.deposit}</p>
+                ) : (
+                  <span className="text-2xs text-blue-700 dark:text-blue-400 font-medium block">
+                    {validNumDeposit > 0 ? `${formatPrice(validNumDeposit)} تومان` : ''}
+                  </span>
+                )}
               </div>
 
               <div className="space-y-1">
@@ -624,18 +856,30 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
                   inputMode="numeric"
                   dir="ltr"
                   value={rent}
-                  onChange={(e) => setRent(normalizeNumericInput(e.target.value))}
+                  onChange={(e) => {
+                    setRent(toEnglishDigits(e.target.value));
+                    clearFieldError('rent');
+                    clearFieldError('deposit');
+                  }}
                   placeholder="مثلاً: 6000000"
-                  className="w-full text-xs text-right bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 py-2 focus:border-blue-500 focus:outline-hidden"
+                  className={`w-full text-xs text-right bg-white dark:bg-slate-900 border text-slate-900 dark:text-slate-100 rounded-xl px-3 py-2 focus:outline-hidden ${
+                    fieldErrors.rent
+                      ? 'border-rose-400 focus:border-rose-500'
+                      : 'border-slate-200 dark:border-slate-700 focus:border-blue-500'
+                  }`}
                 />
-                <span className="text-2xs text-blue-700 dark:text-blue-400 font-medium block">
-                  {numRent > 0 ? `${formatPrice(numRent)} تومان` : '—'}
-                </span>
+                {fieldErrors.rent ? (
+                  <p className="text-2xs text-rose-600 dark:text-rose-400 font-semibold">{fieldErrors.rent}</p>
+                ) : (
+                  <span className="text-2xs text-blue-700 dark:text-blue-400 font-medium block">
+                    {validNumRent > 0 ? `${formatPrice(validNumRent)} تومان` : ''}
+                  </span>
+                )}
               </div>
             </div>
           )}
 
-          {/* Area, District, Address */}
+          {/* Area, District, Rooms */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="space-y-1">
               <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">متراژ (متر مربع):</label>
@@ -644,10 +888,20 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
                 inputMode="numeric"
                 dir="ltr"
                 value={area}
-                onChange={(e) => setArea(normalizeNumericInput(e.target.value))}
+                onChange={(e) => {
+                  setArea(toEnglishDigits(e.target.value));
+                  clearFieldError('area');
+                }}
                 placeholder="مثلاً: 110"
-                className="w-full text-xs text-right bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 py-2.5 focus:bg-white dark:focus:bg-slate-800 focus:border-indigo-500 focus:outline-hidden"
+                className={`w-full text-xs text-right bg-slate-50 dark:bg-slate-800 border text-slate-900 dark:text-slate-100 rounded-xl px-3 py-2.5 focus:bg-white dark:focus:bg-slate-800 focus:outline-hidden ${
+                  fieldErrors.area
+                    ? 'border-rose-400 focus:border-rose-500'
+                    : 'border-slate-200 dark:border-slate-700 focus:border-indigo-500'
+                }`}
               />
+              {fieldErrors.area && (
+                <p className="text-2xs text-rose-600 dark:text-rose-400 font-semibold">{fieldErrors.area}</p>
+              )}
             </div>
 
             <div className="space-y-1">
@@ -663,17 +917,25 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
 
             <div className="space-y-1">
               <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">تعداد اتاق خواب:</label>
-              <select
+              <input
+                type="text"
+                inputMode="numeric"
+                dir="ltr"
                 value={rooms}
-                onChange={(e) => setRooms(e.target.value)}
-                className="w-full text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 py-2.5 focus:bg-white dark:focus:bg-slate-800 focus:border-indigo-500 focus:outline-hidden cursor-pointer"
-              >
-                <option value="">انتخاب کنید...</option>
-                <option value="1">۱ خواب</option>
-                <option value="2">۲ خواب</option>
-                <option value="3">۳ خواب</option>
-                <option value="4">۴ خواب یا بیشتر</option>
-              </select>
+                onChange={(e) => {
+                  setRooms(toEnglishDigits(e.target.value));
+                  clearFieldError('rooms');
+                }}
+                placeholder="مثلاً: 2"
+                className={`w-full text-xs text-right bg-slate-50 dark:bg-slate-800 border text-slate-900 dark:text-slate-100 rounded-xl px-3 py-2.5 focus:bg-white dark:focus:bg-slate-800 focus:outline-hidden ${
+                  fieldErrors.rooms
+                    ? 'border-rose-400 focus:border-rose-500'
+                    : 'border-slate-200 dark:border-slate-700 focus:border-indigo-500'
+                }`}
+              />
+              {fieldErrors.rooms && (
+                <p className="text-2xs text-rose-600 dark:text-rose-400 font-semibold">{fieldErrors.rooms}</p>
+              )}
             </div>
           </div>
 
@@ -684,10 +946,14 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
               value={address}
               onChange={(e) => {
                 setAddress(e.target.value);
-                if (validationError) setValidationError(null);
+                clearFieldError('titleOrAddress');
               }}
               placeholder="مثلاً: نجف‌آباد، خیابان منتظری جنوبی، کوچه ۱۸، پلاک ۴۰"
-              className="w-full text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 py-2.5 focus:bg-white dark:focus:bg-slate-800 focus:border-indigo-500 focus:outline-hidden"
+              className={`w-full text-xs bg-slate-50 dark:bg-slate-800 border text-slate-900 dark:text-slate-100 rounded-xl px-3 py-2.5 focus:bg-white dark:focus:bg-slate-800 focus:outline-hidden ${
+                fieldErrors.titleOrAddress
+                  ? 'border-rose-400 focus:border-rose-500'
+                  : 'border-slate-200 dark:border-slate-700 focus:border-indigo-500'
+              }`}
             />
           </div>
 
@@ -734,10 +1000,20 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
                 inputMode="numeric"
                 dir="ltr"
                 value={floor}
-                onChange={(e) => setFloor(normalizeNumericInput(e.target.value, true))}
+                onChange={(e) => {
+                  setFloor(toEnglishDigits(e.target.value));
+                  clearFieldError('floor');
+                }}
                 placeholder="مثلاً: 2"
-                className="w-full text-xs text-right bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-lg px-2.5 py-2 focus:bg-white dark:focus:bg-slate-800 focus:border-indigo-500 focus:outline-hidden"
+                className={`w-full text-xs text-right bg-slate-50 dark:bg-slate-800 border text-slate-900 dark:text-slate-100 rounded-lg px-2.5 py-2 focus:bg-white dark:focus:bg-slate-800 focus:outline-hidden ${
+                  fieldErrors.floor
+                    ? 'border-rose-400 focus:border-rose-500'
+                    : 'border-slate-200 dark:border-slate-700 focus:border-indigo-500'
+                }`}
               />
+              {fieldErrors.floor && (
+                <p className="text-[10px] text-rose-600 dark:text-rose-400 font-semibold">{fieldErrors.floor}</p>
+              )}
             </div>
 
             <div className="space-y-1">
@@ -747,10 +1023,20 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
                 inputMode="numeric"
                 dir="ltr"
                 value={totalFloors}
-                onChange={(e) => setTotalFloors(normalizeNumericInput(e.target.value))}
+                onChange={(e) => {
+                  setTotalFloors(toEnglishDigits(e.target.value));
+                  clearFieldError('totalFloors');
+                }}
                 placeholder="مثلاً: 4"
-                className="w-full text-xs text-right bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-lg px-2.5 py-2 focus:bg-white dark:focus:bg-slate-800 focus:border-indigo-500 focus:outline-hidden"
+                className={`w-full text-xs text-right bg-slate-50 dark:bg-slate-800 border text-slate-900 dark:text-slate-100 rounded-lg px-2.5 py-2 focus:bg-white dark:focus:bg-slate-800 focus:outline-hidden ${
+                  fieldErrors.totalFloors
+                    ? 'border-rose-400 focus:border-rose-500'
+                    : 'border-slate-200 dark:border-slate-700 focus:border-indigo-500'
+                }`}
               />
+              {fieldErrors.totalFloors && (
+                <p className="text-[10px] text-rose-600 dark:text-rose-400 font-semibold">{fieldErrors.totalFloors}</p>
+              )}
             </div>
 
             <div className="space-y-1">
@@ -760,10 +1046,20 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
                 inputMode="numeric"
                 dir="ltr"
                 value={builtYear}
-                onChange={(e) => setBuiltYear(normalizeNumericInput(e.target.value))}
+                onChange={(e) => {
+                  setBuiltYear(toEnglishDigits(e.target.value));
+                  clearFieldError('builtYear');
+                }}
                 placeholder="مثلاً: 1403"
-                className="w-full text-xs text-right bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-lg px-2.5 py-2 focus:bg-white dark:focus:bg-slate-800 focus:border-indigo-500 focus:outline-hidden"
+                className={`w-full text-xs text-right bg-slate-50 dark:bg-slate-800 border text-slate-900 dark:text-slate-100 rounded-lg px-2.5 py-2 focus:bg-white dark:focus:bg-slate-800 focus:outline-hidden ${
+                  fieldErrors.builtYear
+                    ? 'border-rose-400 focus:border-rose-500'
+                    : 'border-slate-200 dark:border-slate-700 focus:border-indigo-500'
+                }`}
               />
+              {fieldErrors.builtYear && (
+                <p className="text-[10px] text-rose-600 dark:text-rose-400 font-semibold">{fieldErrors.builtYear}</p>
+              )}
             </div>
 
             <div className="space-y-1">

@@ -1,6 +1,16 @@
+const PERSIAN_DIGIT_CHARS = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
+
 export const toPersianDigits = (n: number | string): string => {
   if (n === null || n === undefined) return '';
-  return n.toString();
+  return n.toString().replace(/\d/g, (d) => PERSIAN_DIGIT_CHARS[Number(d)]);
+};
+
+export const toEnglishDigits = (text: string): string => {
+  if (!text) return '';
+  return text
+    .toString()
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 1776))
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 1632));
 };
 
 export const normalizePersianText = (text: string): string => {

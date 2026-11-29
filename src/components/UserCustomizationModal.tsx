@@ -2,25 +2,23 @@ import React, { useState, useEffect } from 'react';
 import {
   X,
   ShieldCheck,
-  User,
-  Lock,
   FileSpreadsheet,
   Building2,
   Check,
-  AlertTriangle,
-  Sliders,
   PlusCircle,
   Edit3,
-  Trash2,
   Download,
   Upload,
   BellRing,
   Key,
   Users,
   Eye,
+  EyeOff,
   Phone,
 } from 'lucide-react';
 import { AppUser, UserPermissions, DEFAULT_USER_PERMISSIONS } from '../types';
+import { MIN_PASSWORD_LENGTH } from '../utils/userStorage';
+import { toPersianDigits } from '../utils/formatters';
 
 interface UserCustomizationModalProps {
   isOpen: boolean;
@@ -28,7 +26,7 @@ interface UserCustomizationModalProps {
   user: AppUser | null;
   accountOwner?: AppUser | null;
   accountTeammates?: AppUser[];
-  onSave: (userId: string, updates: Partial<AppUser>) => void;
+  onSave: (userId: string, updates: Partial<AppUser> & { newPassword?: string }) => Promise<boolean> | void;
   usePersianDigits?: boolean;
 }
 
@@ -45,7 +43,8 @@ export const UserCustomizationModal: React.FC<UserCustomizationModalProps> = ({
   const ownerName = accountOwner?.displayName || accountOwner?.username || 'مدیر حساب';
 
   const [displayName, setDisplayName] = useState(user.displayName);
-  const [password, setPassword] = useState(user.password);
+  const [newPassword, setNewPassword] = useState('');
+  const [passwordError, setPasswordError] = useState('');
   const [permissions, setPermissions] = useState<UserPermissions>(() => {
     return {
       ...DEFAULT_USER_PERMISSIONS,
@@ -59,7 +58,9 @@ export const UserCustomizationModal: React.FC<UserCustomizationModalProps> = ({
   useEffect(() => {
     if (user) {
       setDisplayName(user.displayName);
-      setPassword(user.password);
+      setNewPassword('');
+      setPasswordError('');
+      setShowPassword(false);
       setPermissions({
         ...DEFAULT_USER_PERMISSIONS,
         ...(user.permissions || {}),
@@ -90,13 +91,20 @@ export const UserCustomizationModal: React.FC<UserCustomizationModalProps> = ({
     });
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!password.trim()) return;
+    setPasswordError('');
 
-    onSave(user.id, {
+    if (newPassword && newPassword.length < MIN_PASSWORD_LENGTH) {
+      setPasswordError(
+        `رمز عبور جدید باید حداقل ${toPersianDigits(MIN_PASSWORD_LENGTH)} کاراکتر باشد.`
+      );
+      return;
+    }
+
+    await onSave(user.id, {
       displayName: displayName.trim() || user.username,
-      password: password.trim(),
+      ...(newPassword ? { newPassword } : {}),
       permissions,
     });
 
@@ -104,7 +112,7 @@ export const UserCustomizationModal: React.FC<UserCustomizationModalProps> = ({
     setTimeout(() => {
       setSavedSuccess(false);
       onClose();
-    }, 600);
+    }, 500);
   };
 
   // Other colleagues in this account excluding the user being edited and the account owner
@@ -134,7 +142,7 @@ export const UserCustomizationModal: React.FC<UserCustomizationModalProps> = ({
                 </span>
               </div>
               <p className="text-2xs text-slate-300 mt-0.5">
-                توسط مدیر حساب ({ownerName}) • کنترل دسترسی به اکسل علی، اکسل سایر همکاران و پنل
+                توسط مدیر حساب ({ownerName}) • کنترل دسترسی به اکسل {ownerName}، اکسل سایر همکاران و پنل
               </p>
             </div>
           </div>
@@ -154,7 +162,7 @@ export const UserCustomizationModal: React.FC<UserCustomizationModalProps> = ({
           <div className="bg-slate-50 dark:bg-slate-800/70 border border-slate-200/90 dark:border-slate-700 rounded-2xl p-4 space-y-3">
             <div className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-200 border-b border-slate-200/80 dark:border-slate-700 pb-2">
               <Key className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-              <span>مشخصات ورود و رمز عبور {user.displayName}</span>
+              <span>مشخصات ورود و تنظیم رمز جدید {user.displayName}</span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
@@ -171,29 +179,40 @@ export const UserCustomizationModal: React.FC<UserCustomizationModalProps> = ({
                 />
               </div>
 
-              {/* Password */}
+              {/* Set New Password (optional, never reveals stored password) */}
               <div>
                 <label className="block text-2xs font-bold text-slate-600 dark:text-slate-400 mb-1">
-                  رمز عبور کاربر (تنظیم توسط {ownerName}):
+                  تنظیم رمز جدید (اختیاری):
                 </label>
                 <div className="relative">
                   <input
                     type={showPassword ? 'text' : 'password'}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="w-full text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl pr-3 pl-8 py-2 text-slate-900 dark:text-slate-100 font-mono focus:outline-hidden focus:border-indigo-500 transition-all"
-                    placeholder="حداقل ۲ کاراکتر"
-                    required
+                    value={newPassword}
+                    onChange={(e) => {
+                      setNewPassword(e.target.value);
+                      if (passwordError) setPasswordError('');
+                    }}
+                    autoComplete="new-password"
+                    className={`w-full text-xs bg-white dark:bg-slate-900 border rounded-xl pr-3 pl-9 py-2 text-slate-900 dark:text-slate-100 font-mono focus:outline-hidden transition-all ${
+                      passwordError
+                        ? 'border-rose-500 focus:border-rose-500'
+                        : 'border-slate-200 dark:border-slate-700 focus:border-indigo-500'
+                    }`}
+                    placeholder="در صورت تغییر، حداقل ۶ کاراکتر"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 text-2xs cursor-pointer"
-                    title={showPassword ? 'مخفی کردن' : 'نمایش'}
+                    className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-0.5 cursor-pointer"
+                    title={showPassword ? 'مخفی‌سازی رمز' : 'نمایش رمز'}
+                    aria-label={showPassword ? 'مخفی‌سازی رمز' : 'نمایش رمز'}
                   >
-                    {showPassword ? 'مخفی' : 'نمایش'}
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
+                {passwordError && (
+                  <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400 font-semibold">{passwordError}</p>
+                )}
               </div>
             </div>
           </div>

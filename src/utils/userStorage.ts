@@ -8,24 +8,52 @@ import {
   ADMIN_USER_PERMISSIONS,
 } from '../types';
 import { DIVAR_NAJAFABAD_24H_DATA } from '../data/divarNajafabadData';
-import { toPersianDigits } from './formatters';
+import { normalizePersianText, toPersianDigits } from './formatters';
+import {
+  hashPasswordPBKDF2,
+  verifyPasswordPBKDF2,
+  isHashedPassword,
+} from './passwordCrypto';
 
 const USERS_STORAGE_KEY = 'najafabad_realestate_users_v2';
 const CURRENT_USER_KEY = 'najafabad_realestate_current_user_v2';
 const DASHBOARDS_PREFIX = 'najafabad_dashboards_v3_';
 const ACTIVE_DASHBOARD_PREFIX = 'najafabad_active_dash_v3_';
+const INITIALIZED_KEY = 'najafabad_users_initialized_v3';
 
-// Initial pre-configured accounts:
-// 1. Hesam: System Super-Admin
-// 2. Ali: Account Admin / Owner of 'acc_ali'
-// 3. Reza: Member in Ali's account (customized by Ali)
-// 4. Hamed: Member in Ali's account (customized by Ali)
+export const USERNAME_REGEX = /^[a-z0-9_.]{3,30}$/;
+export const MIN_PASSWORD_LENGTH = 6;
+
+export function validateUsername(rawUsername: string): {
+  valid: boolean;
+  username: string;
+  message?: string;
+} {
+  if (!rawUsername || rawUsername !== rawUsername.trim() || /\s/.test(rawUsername)) {
+    return {
+      valid: false,
+      username: rawUsername.trim(),
+      message: 'نام کاربری نباید دارای فاصله باشد و فقط باید شامل حروف کوچک انگلیسی، اعداد، نقطه و زیرخط (۳ تا ۳۰ کاراکتر) باشد.',
+    };
+  }
+  if (!USERNAME_REGEX.test(rawUsername)) {
+    return {
+      valid: false,
+      username: rawUsername,
+      message: 'نام کاربری باید بین ۳ تا ۳۰ کاراکتر و فقط شامل حروف کوچک انگلیسی، اعداد، نقطه (.) و زیرخط (_) باشد.',
+    };
+  }
+  return { valid: true, username: rawUsername };
+}
+
+// Pre-computed salted PBKDF2-SHA256 hashes (100,000 iterations) so plain-text passwords are never stored.
 const DEFAULT_USERS: AppUser[] = [
   {
     id: 'user_hesam',
     accountId: 'system',
     username: 'hesam',
-    password: 'hesam',
+    passwordHash:
+      'pbkdf2$100000$c143ce256d8f199d7ad4963c1ad42431$a9afdf646840b1886bd1254ea7ee01b9e2a548cf9a036136d3087d2c4706cf1a',
     displayName: 'حسام (مدیر کل ارشد سامانه)',
     role: 'superadmin',
     createdAt: new Date().toISOString(),
@@ -36,7 +64,8 @@ const DEFAULT_USERS: AppUser[] = [
     id: 'user_ali',
     accountId: 'acc_ali',
     username: 'ali',
-    password: 'ali',
+    passwordHash:
+      'pbkdf2$100000$4887303de1b8d275b7eaf64b233a52b5$fcdf20c23b44916510e2985fda73def98ba252f823a8fcad5e348f12ce7fdc7f',
     displayName: 'علی (مدیر حساب املاک)',
     role: 'account_admin',
     createdAt: new Date().toISOString(),
@@ -48,7 +77,8 @@ const DEFAULT_USERS: AppUser[] = [
     accountId: 'acc_ali',
     accountOwnerUsername: 'ali',
     username: 'reza',
-    password: 'reza',
+    passwordHash:
+      'pbkdf2$100000$5f92aad118825c49a4d946decf625322$0d5a8ce9833d37e4b4b8147d0bc14d363b6330cd248a7d685d4c590397ad9c1b',
     displayName: 'رضا (مشاور املاک)',
     role: 'member',
     createdAt: new Date().toISOString(),
@@ -56,12 +86,12 @@ const DEFAULT_USERS: AppUser[] = [
     permissions: {
       ...DEFAULT_USER_PERMISSIONS,
       canAccessAdminPanel: false,
-      canViewAdminExcel: true, // Ali allowed Reza to see Ali's excel
-      canAddToAdminExcel: true, // Ali allowed Reza to add to Ali's excel
-      canEditOthersItemsInAdminExcel: false, // Reza only edits his own items
+      canViewAdminExcel: true,
+      canAddToAdminExcel: true,
+      canEditOthersItemsInAdminExcel: false,
       canViewAdminDivarAlerts: false,
       canViewAlertCustomerDetails: false,
-      allowedUserExcelIds: ['user_hamed'], // Ali allowed Reza to also view Hamed's excel!
+      allowedUserExcelIds: ['user_hamed'],
     },
   },
   {
@@ -69,7 +99,8 @@ const DEFAULT_USERS: AppUser[] = [
     accountId: 'acc_ali',
     accountOwnerUsername: 'ali',
     username: 'hamed',
-    password: 'hamed',
+    passwordHash:
+      'pbkdf2$100000$2269c090ca149601cb70af86df61774d$2071b6f2c139dc1cbaf8e44ce6212c11ae073982c30f87b99d4a298b97986253',
     displayName: 'حامد (مشاور املاک)',
     role: 'member',
     createdAt: new Date().toISOString(),
@@ -77,7 +108,7 @@ const DEFAULT_USERS: AppUser[] = [
     permissions: {
       ...DEFAULT_USER_PERMISSIONS,
       canAccessAdminPanel: false,
-      canViewAdminExcel: false, // Initially locked until Ali customizes Hamed
+      canViewAdminExcel: false,
       canAddToAdminExcel: false,
       canEditOthersItemsInAdminExcel: false,
       canViewAdminDivarAlerts: false,
@@ -87,7 +118,15 @@ const DEFAULT_USERS: AppUser[] = [
   },
 ];
 
-const INITIALIZED_KEY = 'najafabad_users_initialized_v3';
+function sanitizeUserForStorage(user: AppUser): AppUser {
+  const { password: _removedPlaintext, ...rest } = user;
+  return rest;
+}
+
+function sanitizeUserForSession(user: AppUser): AppUser {
+  const { password: _p, passwordHash: _h, ...safe } = user;
+  return safe;
+}
 
 export function getUsers(): AppUser[] {
   try {
@@ -96,8 +135,8 @@ export function getUsers(): AppUser[] {
     let list: AppUser[] = [];
 
     if (!isInitialized || !raw) {
-      list = DEFAULT_USERS;
-      localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(DEFAULT_USERS));
+      list = DEFAULT_USERS.map(sanitizeUserForStorage);
+      localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(list));
       localStorage.setItem(INITIALIZED_KEY, 'true');
     } else {
       try {
@@ -105,39 +144,36 @@ export function getUsers(): AppUser[] {
         if (Array.isArray(parsed)) {
           list = parsed;
         } else {
-          list = DEFAULT_USERS;
-          localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(DEFAULT_USERS));
+          list = DEFAULT_USERS.map(sanitizeUserForStorage);
+          localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(list));
         }
       } catch {
-        list = DEFAULT_USERS;
-        localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(DEFAULT_USERS));
+        list = DEFAULT_USERS.map(sanitizeUserForStorage);
+        localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(list));
       }
     }
 
-    // Ensure hesam (superadmin) always exists so admin access is never locked out
+    // Ensure hesam (superadmin) always exists
     if (!list.some((u) => u.username === 'hesam')) {
-      const hesamDef = DEFAULT_USERS.find((u) => u.username === 'hesam') || {
-        id: 'user_hesam',
-        accountId: 'system',
-        username: 'hesam',
-        password: 'hesam',
-        displayName: 'حسام (مدیر کل ارشد سامانه)',
-        role: 'superadmin',
-        createdAt: new Date().toISOString(),
-        permissions: ADMIN_USER_PERMISSIONS,
-      };
-      list.push(hesamDef);
+      const hesamDef = DEFAULT_USERS.find((u) => u.username === 'hesam')!;
+      list.push(sanitizeUserForStorage(hesamDef));
     }
 
-    // Guarantee full valid fields and permissions on all users
     const mapped: AppUser[] = list.map((u) => {
       const isSuper = u.role === 'superadmin' || u.username === 'hesam';
       const isAccAdmin = u.role === 'account_admin' || (!u.accountOwnerUsername && !isSuper);
       const role = isSuper ? 'superadmin' : isAccAdmin ? 'account_admin' : 'member';
-      const basePerms = (isSuper || isAccAdmin) ? ADMIN_USER_PERMISSIONS : DEFAULT_USER_PERMISSIONS;
+      const basePerms = isSuper || isAccAdmin ? ADMIN_USER_PERMISSIONS : DEFAULT_USER_PERMISSIONS;
+      const defaultMatch = DEFAULT_USERS.find((d) => d.username === u.username);
 
       return {
         ...u,
+        passwordHash:
+          u.passwordHash && isHashedPassword(u.passwordHash)
+            ? u.passwordHash
+            : !u.password && defaultMatch?.passwordHash
+            ? defaultMatch.passwordHash
+            : u.passwordHash,
         accountId: u.accountId || (isSuper ? 'system' : `acc_${u.username}`),
         accountOwnerUsername: u.accountOwnerUsername || (isAccAdmin ? undefined : 'ali'),
         role,
@@ -149,7 +185,6 @@ export function getUsers(): AppUser[] {
       };
     });
 
-    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(mapped));
     return mapped;
   } catch (e) {
     console.error('Failed to parse users from localStorage', e);
@@ -157,8 +192,58 @@ export function getUsers(): AppUser[] {
   }
 }
 
-// Returns ONLY account heads (each user/account that Hesam manages, e.g. Ali, and accounts created by Hesam)
-// Strictly excludes subusers (e.g. Reza, Hamed) and excludes Hesam himself
+/**
+ * Migrates any legacy accounts that still contain a plain-text `password` field
+ * in localStorage to salted PBKDF2 `passwordHash` and strips the plain-text field.
+ */
+export async function migratePasswordsIfNeeded(): Promise<void> {
+  try {
+    const users = getUsers();
+    let changed = false;
+
+    const migrated = await Promise.all(
+      users.map(async (u) => {
+        if (u.password && u.password.trim()) {
+          changed = true;
+          const hashed = isHashedPassword(u.password)
+            ? u.password
+            : await hashPasswordPBKDF2(u.password);
+          return sanitizeUserForStorage({
+            ...u,
+            passwordHash: hashed,
+          });
+        }
+        if (!u.passwordHash) {
+          const def = DEFAULT_USERS.find((d) => d.username === u.username);
+          if (def?.passwordHash) {
+            changed = true;
+            return sanitizeUserForStorage({
+              ...u,
+              passwordHash: def.passwordHash,
+            });
+          }
+        }
+        return sanitizeUserForStorage(u);
+      })
+    );
+
+    if (changed) {
+      saveUsers(migrated);
+    }
+
+    // Also strip any sensitive password fields from active session storage if present
+    const rawSession = localStorage.getItem(CURRENT_USER_KEY);
+    if (rawSession) {
+      const parsedSession = JSON.parse(rawSession);
+      if (parsedSession && ('password' in parsedSession || 'passwordHash' in parsedSession)) {
+        setCurrentUser(parsedSession);
+      }
+    }
+  } catch (e) {
+    console.error('Password migration failed', e);
+  }
+}
+
 export function getAccountHeads(): AppUser[] {
   const users = getUsers();
   return users.filter(
@@ -168,13 +253,13 @@ export function getAccountHeads(): AppUser[] {
 
 export function saveUsers(users: AppUser[]): void {
   try {
-    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));
+    const cleaned = users.map(sanitizeUserForStorage);
+    localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(cleaned));
   } catch (e) {
     console.error('Failed to save users', e);
   }
 }
 
-// Returns ONLY users that belong to the current account (unless SuperAdmin hesam is viewing all)
 export function getUsersForAccount(accountId: string, currentUsername?: string): AppUser[] {
   const users = getUsers();
   if (currentUsername === 'hesam') {
@@ -183,7 +268,6 @@ export function getUsersForAccount(accountId: string, currentUsername?: string):
   return users.filter((u) => u.accountId === accountId);
 }
 
-// Returns the owner / head of an account (e.g. Ali)
 export function getAccountOwner(accountId: string): AppUser | undefined {
   const users = getUsers();
   return (
@@ -192,7 +276,7 @@ export function getAccountOwner(accountId: string): AppUser | undefined {
   );
 }
 
-export function createUser(data: {
+export async function createUser(data: {
   username: string;
   password: string;
   displayName: string;
@@ -200,37 +284,43 @@ export function createUser(data: {
   accountOwnerUsername?: string;
   isAccountHead?: boolean;
   permissions?: Partial<UserPermissions>;
-}): { success: boolean; message: string; user?: AppUser } {
+}): Promise<{ success: boolean; message: string; user?: AppUser }> {
   const users = getUsers();
-  const trimmedUser = data.username.trim().toLowerCase();
-  if (!trimmedUser) {
-    return { success: false, message: 'نام کاربری نمی‌تواند خالی باشد.' };
+  const usernameCheck = validateUsername(data.username);
+  if (!usernameCheck.valid) {
+    return { success: false, message: usernameCheck.message! };
   }
-  if (!data.password || data.password.trim().length < 2) {
-    return { success: false, message: 'رمز عبور باید حداقل ۲ کاراکتر باشد.' };
+  const trimmedUser = usernameCheck.username;
+
+  if (!data.password || data.password.length < MIN_PASSWORD_LENGTH) {
+    return {
+      success: false,
+      message: `رمز عبور باید حداقل ${toPersianDigits(MIN_PASSWORD_LENGTH)} کاراکتر باشد.`,
+    };
   }
   if (users.some((u) => u.username.toLowerCase() === trimmedUser)) {
     return { success: false, message: 'این نام کاربری قبلاً در سامانه ثبت شده است.' };
   }
 
+  const passwordHash = await hashPasswordPBKDF2(data.password);
   const isHead = Boolean(data.isAccountHead);
-  const accountId = isHead ? `acc_${trimmedUser}` : (data.accountId || 'acc_ali');
+  const accountId = isHead ? `acc_${trimmedUser}` : data.accountId || 'acc_ali';
   const role = isHead ? 'account_admin' : 'member';
   const basePerms = isHead ? ADMIN_USER_PERMISSIONS : DEFAULT_USER_PERMISSIONS;
 
   const newUser: AppUser = {
     id: 'user_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
     accountId,
-    accountOwnerUsername: isHead ? undefined : (data.accountOwnerUsername || 'ali'),
+    accountOwnerUsername: isHead ? undefined : data.accountOwnerUsername || 'ali',
     username: trimmedUser,
-    password: data.password.trim(),
+    passwordHash,
     displayName: data.displayName.trim() || trimmedUser,
     role,
     createdAt: new Date().toISOString(),
     isSuspended: false,
     permissions: {
       ...basePerms,
-      canAccessAdminPanel: false, // Hesam only has admin panel
+      canAccessAdminPanel: false,
       allowedUserExcelIds: [],
       ...(data.permissions || {}),
     },
@@ -239,7 +329,6 @@ export function createUser(data: {
   users.push(newUser);
   saveUsers(users);
 
-  // Automatically seed first dashboard for the new user
   createDashboard(
     newUser.id,
     isHead ? `اکسل املاک ${newUser.displayName}` : `داشبورد ${newUser.displayName}`
@@ -250,33 +339,45 @@ export function createUser(data: {
     message: isHead
       ? `مدیر حساب «${newUser.displayName}» با موفقیت تعریف شد. او به تمام امکانات و اکسل دسترسی دارد.`
       : `همکار «${newUser.displayName}» به حساب اضافه شد.`,
-    user: newUser,
+    user: sanitizeUserForSession(newUser),
   };
 }
 
-export function updateUser(
+export async function updateUser(
   userId: string,
-  updates: Partial<AppUser>
-): { success: boolean; message: string; user?: AppUser } {
+  updates: Partial<AppUser> & { newPassword?: string }
+): Promise<{ success: boolean; message: string; user?: AppUser }> {
   const users = getUsers();
   const idx = users.findIndex((u) => u.id === userId);
   if (idx < 0) {
     return { success: false, message: 'کاربر مورد نظر یافت نشد.' };
   }
 
-  const target = { ...users[idx] };
+  const target: AppUser = { ...users[idx] };
 
-  if (updates.username && updates.username.trim().toLowerCase() !== target.username.toLowerCase()) {
-    const desired = updates.username.trim().toLowerCase();
+  if (updates.username !== undefined && updates.username !== target.username) {
+    const usernameCheck = validateUsername(updates.username);
+    if (!usernameCheck.valid) {
+      return { success: false, message: usernameCheck.message! };
+    }
+    const desired = usernameCheck.username;
     if (users.some((u) => u.id !== userId && u.username.toLowerCase() === desired)) {
       return { success: false, message: 'این نام کاربری قبلاً توسط کاربر دیگری ثبت شده است.' };
     }
     target.username = desired;
   }
 
-  if (updates.password && updates.password.trim()) {
-    target.password = updates.password.trim();
+  const incomingPassword = updates.newPassword ?? updates.password;
+  if (incomingPassword !== undefined && incomingPassword !== '') {
+    if (incomingPassword.length < MIN_PASSWORD_LENGTH) {
+      return {
+        success: false,
+        message: `رمز عبور جدید باید حداقل ${toPersianDigits(MIN_PASSWORD_LENGTH)} کاراکتر باشد.`,
+      };
+    }
+    target.passwordHash = await hashPasswordPBKDF2(incomingPassword);
   }
+  delete target.password;
 
   if (updates.displayName !== undefined) {
     target.displayName = updates.displayName.trim() || target.username;
@@ -303,7 +404,6 @@ export function updateUser(
   users[idx] = target;
   saveUsers(users);
 
-  // Sync current user session if it matches
   const current = getCurrentUser();
   if (current && current.id === userId) {
     if (target.isSuspended) {
@@ -313,7 +413,11 @@ export function updateUser(
     }
   }
 
-  return { success: true, message: `تنظیمات کاربر «${target.displayName}» با موفقیت ذخیره شد.`, user: target };
+  return {
+    success: true,
+    message: `تنظیمات کاربر «${target.displayName}» با موفقیت ذخیره شد.`,
+    user: sanitizeUserForSession(target),
+  };
 }
 
 export function toggleUserSuspension(userId: string): { success: boolean; message: string; user?: AppUser } {
@@ -335,7 +439,6 @@ export function toggleUserSuspension(userId: string): { success: boolean; messag
 
   saveUsers(users);
 
-  // If target user is currently logged in and was suspended, log them out
   const current = getCurrentUser();
   if (current && current.id === userId && target.isSuspended) {
     logout();
@@ -345,7 +448,7 @@ export function toggleUserSuspension(userId: string): { success: boolean; messag
   return {
     success: true,
     message: `حساب کاربری «${target.displayName}» با موفقیت ${statusText} شد.`,
-    user: target,
+    user: sanitizeUserForSession(target),
   };
 }
 
@@ -353,9 +456,7 @@ export function deleteUser(userIdOrUsername: string): { success: boolean; messag
   const users = getUsers();
   const searchKey = userIdOrUsername.trim().toLowerCase();
   const target = users.find(
-    (u) =>
-      u.id === userIdOrUsername ||
-      u.username.toLowerCase() === searchKey
+    (u) => u.id === userIdOrUsername || u.username.toLowerCase() === searchKey
   );
   if (!target) {
     return { success: false, message: 'کاربر مورد نظر یافت نشد.' };
@@ -368,28 +469,25 @@ export function deleteUser(userIdOrUsername: string): { success: boolean; messag
   const targetAccountId = target.accountId;
   const targetUsername = target.username.toLowerCase();
 
-  // Filter out the target user by both id and username
   let updated = users.filter(
-    (u) =>
-      u.id !== target.id &&
-      u.username.toLowerCase() !== targetUsername
+    (u) => u.id !== target.id && u.username.toLowerCase() !== targetUsername
   );
 
-  // If this user was an account head, also cascade-delete all their subusers!
   let subusersCount = 0;
   if (isHead && targetAccountId && targetAccountId !== 'system') {
     const subusers = users.filter(
       (u) =>
         u.id !== target.id &&
         u.username.toLowerCase() !== targetUsername &&
-        (u.accountId === targetAccountId || (u.accountOwnerUsername && u.accountOwnerUsername.toLowerCase() === targetUsername))
+        (u.accountId === targetAccountId ||
+          (u.accountOwnerUsername && u.accountOwnerUsername.toLowerCase() === targetUsername))
     );
     subusersCount = subusers.length;
     subusers.forEach((sub) => {
       try {
         localStorage.removeItem(DASHBOARDS_PREFIX + sub.id);
         localStorage.removeItem(ACTIVE_DASHBOARD_PREFIX + sub.id);
-      } catch (e) {
+      } catch {
         // ignore
       }
     });
@@ -402,15 +500,13 @@ export function deleteUser(userIdOrUsername: string): { success: boolean; messag
 
   saveUsers(updated);
 
-  // Clean up target user's dashboards
   try {
     localStorage.removeItem(DASHBOARDS_PREFIX + target.id);
     localStorage.removeItem(ACTIVE_DASHBOARD_PREFIX + target.id);
-  } catch (e) {
+  } catch {
     // ignore
   }
 
-  // If deleted user or one of their subusers was logged in, log out (NEVER log out hesam if he deletes someone else)
   const current = getCurrentUser();
   if (
     current &&
@@ -423,30 +519,37 @@ export function deleteUser(userIdOrUsername: string): { success: boolean; messag
   }
 
   const subInfo =
-    subusersCount > 0
-      ? ` و ${subusersCount} کاربر زیرمجموعه آن`
-      : '';
+    subusersCount > 0 ? ` و ${toPersianDigits(subusersCount)} کاربر زیرمجموعه آن` : '';
   return {
     success: true,
     message: `حساب «${target.displayName}»${subInfo} با موفقیت حذف شد.`,
   };
 }
 
-export function authenticate(
+export async function authenticate(
   username: string,
   password: string
-): { success: boolean; user?: AppUser; message?: string } {
+): Promise<{ success: boolean; user?: AppUser; message?: string }> {
+  await migratePasswordsIfNeeded();
   const users = getUsers();
   const trimmed = username.trim().toLowerCase();
-  const match = users.find(
-    (u) => u.username.toLowerCase() === trimmed && u.password === password
-  );
+  const match = users.find((u) => u.username.toLowerCase() === trimmed);
 
   if (!match) {
     return { success: false, message: 'نام کاربری یا رمز عبور اشتباه است.' };
   }
 
-  // Suspended users cannot log in, but their data stays preserved!
+  let passwordValid = false;
+  if (match.passwordHash && isHashedPassword(match.passwordHash)) {
+    passwordValid = await verifyPasswordPBKDF2(password, match.passwordHash);
+  } else if (match.password) {
+    passwordValid = match.password === password;
+  }
+
+  if (!passwordValid) {
+    return { success: false, message: 'نام کاربری یا رمز عبور اشتباه است.' };
+  }
+
   if (match.isSuspended) {
     return {
       success: false,
@@ -456,32 +559,31 @@ export function authenticate(
 
   match.lastLoginAt = new Date().toISOString();
   saveUsers(users);
-  setCurrentUser(match);
+  const safeUser = sanitizeUserForSession(match);
+  setCurrentUser(safeUser);
 
-  return { success: true, user: match };
+  return { success: true, user: safeUser };
 }
 
 export function getCurrentUser(): AppUser | null {
   try {
     const raw = localStorage.getItem(CURRENT_USER_KEY);
     if (!raw) {
-      // Default auto-login to Ali (Head of account) if not suspended
-      const users = getUsers();
-      const ali = users.find((u) => u.username === 'ali' && !u.isSuspended) || users.find((u) => !u.isSuspended);
-      if (ali) {
-        setCurrentUser(ali);
-        return ali;
-      }
       return null;
     }
     const user = JSON.parse(raw);
+    if (!user || !user.id) return null;
     const users = getUsers();
-    const fresh = users.find((u) => u.id === user.id) || user;
+    const fresh = users.find((u) => u.id === user.id);
+    if (!fresh) {
+      logout();
+      return null;
+    }
     if (fresh.isSuspended) {
       logout();
       return null;
     }
-    return fresh;
+    return sanitizeUserForSession(fresh);
   } catch {
     return null;
   }
@@ -490,7 +592,7 @@ export function getCurrentUser(): AppUser | null {
 export function setCurrentUser(user: AppUser | null): void {
   try {
     if (user) {
-      localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(user));
+      localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(sanitizeUserForSession(user)));
     } else {
       localStorage.removeItem(CURRENT_USER_KEY);
     }
@@ -509,14 +611,15 @@ export function getUserDashboards(userId: string): UserDashboard[] {
   try {
     const raw = localStorage.getItem(DASHBOARDS_PREFIX + userId);
     if (!raw) {
-      // Seed initial dashboard tailored to user
       let seededData: RealEstateItem[] = [];
       let initialTitle = 'داشبورد ۱';
       let fileName = '';
+      let isSharedDefault = false;
 
       if (userId === 'user_ali') {
         initialTitle = 'اکسل جامع املاک نجف‌آباد (علی)';
         fileName = 'فایل_جامع_املاک_علی.xlsx';
+        isSharedDefault = true;
         seededData = DIVAR_NAJAFABAD_24H_DATA.slice(0, 15).map((item, idx) => ({
           ...item,
           id: idx + 1,
@@ -558,6 +661,7 @@ export function getUserDashboards(userId: string): UserDashboard[] {
         excelFileName: fileName,
         excelData: seededData,
         hasExcelModifications: false,
+        isSharedWithTeam: isSharedDefault,
         divarTimeRange: '24h',
         divarAlerts: [],
       };
@@ -567,6 +671,7 @@ export function getUserDashboards(userId: string): UserDashboard[] {
     }
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed) || parsed.length === 0) {
+      localStorage.removeItem(DASHBOARDS_PREFIX + userId);
       return getUserDashboards(userId);
     }
     return parsed;
@@ -600,6 +705,14 @@ export function getUserPrimaryDashboard(userId: string): UserDashboard | null {
   return dashboards.length > 0 ? dashboards[0] : null;
 }
 
+export function getSharedDashboardsForUser(userId: string): UserDashboard[] {
+  return getUserDashboards(userId).filter((d) => d.isSharedWithTeam === true);
+}
+
+export function getDashboardById(userId: string, dashboardId: string): UserDashboard | null {
+  return getUserDashboards(userId).find((d) => d.id === dashboardId) || null;
+}
+
 export function getAdminUser(accountId = 'acc_ali'): AppUser | undefined {
   return getAccountOwner(accountId);
 }
@@ -629,22 +742,71 @@ export function getAccountOwnerDivarAlerts(accountId: string): DivarAlert[] {
   return alerts;
 }
 
+export function validateDashboardTitle(
+  userId: string,
+  rawTitle: string,
+  excludeDashboardId?: string
+): { valid: boolean; title: string; message?: string } {
+  const trimmed = rawTitle.trim();
+  if (trimmed.length < 1 || trimmed.length > 40) {
+    return {
+      valid: false,
+      title: trimmed,
+      message: 'نام داشبورد باید بین ۱ تا ۴۰ کاراکتر باشد.',
+    };
+  }
+  const list = getUserDashboards(userId);
+  const normalizedTarget = normalizePersianText(trimmed);
+  const duplicate = list.some(
+    (d) => d.id !== excludeDashboardId && normalizePersianText(d.title) === normalizedTarget
+  );
+  if (duplicate) {
+    return {
+      valid: false,
+      title: trimmed,
+      message: 'داشبوردی با این نام از قبل وجود دارد.',
+    };
+  }
+  return { valid: true, title: trimmed };
+}
+
 export function createDashboard(
   userId: string,
   title?: string
 ): { success: boolean; dashboard?: UserDashboard; message?: string } {
   const list = getUserDashboards(userId);
 
-  const dashNumber = list.length + 1;
+  let finalTitle: string;
+  if (title !== undefined) {
+    const check = validateDashboardTitle(userId, title);
+    if (!check.valid) {
+      return { success: false, message: check.message };
+    }
+    finalTitle = check.title;
+  } else {
+    let dashNumber = list.length + 1;
+    let candidate = `داشبورد ${toPersianDigits(dashNumber)}`;
+    while (
+      list.some(
+        (d) => normalizePersianText(d.title) === normalizePersianText(candidate)
+      )
+    ) {
+      dashNumber += 1;
+      candidate = `داشبورد ${toPersianDigits(dashNumber)}`;
+    }
+    finalTitle = candidate;
+  }
+
   const newDash: UserDashboard = {
     id: 'dash_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
     userId,
-    title: title?.trim() || `داشبورد ${dashNumber}`,
+    title: finalTitle,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     excelFileName: '',
     excelData: [],
     hasExcelModifications: false,
+    isSharedWithTeam: false,
     divarTimeRange: '24h',
     divarAlerts: [],
   };
@@ -671,6 +833,7 @@ export function deleteDashboard(
       excelFileName: '',
       excelData: [],
       hasExcelModifications: false,
+      isSharedWithTeam: false,
       divarTimeRange: '24h',
       divarAlerts: [],
     };
@@ -691,14 +854,41 @@ export function deleteDashboard(
   return { success: true, nextActiveId: nextActive };
 }
 
-export function renameDashboard(userId: string, dashboardId: string, newTitle: string): void {
+export function renameDashboard(
+  userId: string,
+  dashboardId: string,
+  newTitle: string
+): { success: boolean; message?: string; dashboard?: UserDashboard } {
   const list = getUserDashboards(userId);
   const target = list.find((d) => d.id === dashboardId);
-  if (target && newTitle.trim()) {
-    target.title = newTitle.trim();
-    target.updatedAt = new Date().toISOString();
-    saveUserDashboards(userId, list);
+  if (!target) {
+    return { success: false, message: 'داشبورد مورد نظر یافت نشد.' };
   }
+
+  const check = validateDashboardTitle(userId, newTitle, dashboardId);
+  if (!check.valid) {
+    return { success: false, message: check.message };
+  }
+
+  target.title = check.title;
+  target.updatedAt = new Date().toISOString();
+  saveUserDashboards(userId, list);
+  return { success: true, dashboard: target };
+}
+
+export function toggleDashboardShared(
+  userId: string,
+  dashboardId: string
+): { success: boolean; isShared: boolean; dashboard?: UserDashboard } {
+  const list = getUserDashboards(userId);
+  const target = list.find((d) => d.id === dashboardId);
+  if (!target) {
+    return { success: false, isShared: false };
+  }
+  target.isSharedWithTeam = !target.isSharedWithTeam;
+  target.updatedAt = new Date().toISOString();
+  saveUserDashboards(userId, list);
+  return { success: true, isShared: Boolean(target.isSharedWithTeam), dashboard: target };
 }
 
 export function getActiveDashboardId(userId: string): string | null {

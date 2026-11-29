@@ -274,155 +274,193 @@ export const PropertyCardList: React.FC<PropertyCardListProps> = ({
 
                 {/* Price Display */}
                 <div
-                  className={`p-2.5 rounded-xl border ${
+                  className={`p-2.5 rounded-xl border min-w-0 ${
                     isRent
                       ? 'bg-blue-50/60 dark:bg-blue-950/35 border-blue-100 dark:border-blue-900/60'
                       : 'bg-emerald-50/60 dark:bg-emerald-950/35 border-emerald-100 dark:border-emerald-900/60'
                   }`}
                 >
                   {isRent ? (
-                    <div className="space-y-0.5">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="text-slate-500 dark:text-slate-400">رهن / ودیعه:</span>
-                        <span className="font-bold text-blue-900 dark:text-blue-200">
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="flex items-center justify-between gap-2 text-xs min-w-0">
+                        <span className="text-slate-500 dark:text-slate-400 shrink-0">رهن / ودیعه:</span>
+                        <span
+                          className="font-bold text-blue-900 dark:text-blue-200 break-all text-left"
+                          title={
+                            item.deposit && item.deposit > 0
+                              ? `${formatPrice(item.deposit, usePersianDigits)} تومان`
+                              : item.depositText || 'توافقی'
+                          }
+                        >
                           {item.deposit && item.deposit > 0
-                            ? `${formatPriceShort(item.deposit, usePersianDigits)}`
+                            ? formatPriceShort(item.deposit, usePersianDigits)
                             : item.depositText || 'توافقی'}
                         </span>
                       </div>
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="text-slate-500 dark:text-slate-400">اجاره ماهیانه:</span>
-                        <span className="font-bold text-blue-900 dark:text-blue-200">
+                      <div className="flex items-center justify-between gap-2 text-xs min-w-0">
+                        <span className="text-slate-500 dark:text-slate-400 shrink-0">اجاره ماهیانه:</span>
+                        <span
+                          className="font-bold text-blue-900 dark:text-blue-200 break-all text-left"
+                          title={
+                            item.rent && item.rent > 0
+                              ? `${formatPrice(item.rent, usePersianDigits)} تومان`
+                              : item.rentText || (item.deposit && item.deposit > 0 ? 'رهن کامل' : 'توافقی')
+                          }
+                        >
                           {item.rent && item.rent > 0
-                            ? `${formatPriceShort(item.rent, usePersianDigits)}`
+                            ? formatPriceShort(item.rent, usePersianDigits)
                             : item.rentText || (item.deposit && item.deposit > 0 ? 'رهن کامل' : 'توافقی')}
                         </span>
                       </div>
                     </div>
                   ) : (
-                    <div>
-                      <div className="text-base font-black text-emerald-900 dark:text-emerald-200">
-                        {item.price > 0 ? `${formatPrice(item.price, usePersianDigits)} تومان` : item.priceText || 'توافقی'}
+                    <div className="min-w-0">
+                      <div
+                        className="text-base font-black text-emerald-900 dark:text-emerald-200 break-all"
+                        title={item.price > 0 ? `${formatPrice(item.price, usePersianDigits)} تومان` : item.priceText || 'توافقی'}
+                      >
+                        {item.price > 0 ? formatPriceShort(item.price, usePersianDigits) : item.priceText || 'توافقی'}
                       </div>
-                      {item.price > 0 && (
-                        <div className="text-2xs text-emerald-700 dark:text-emerald-400 font-semibold mt-0.5 flex justify-between items-center">
-                          <span>{formatPriceShort(item.price, usePersianDigits)}</span>
-                          {(item.pricePerMeter || (item.area && item.area > 0)) && (
-                            <span>
-                              متری {fmt(item.pricePerMeter ? formatPrice(item.pricePerMeter, usePersianDigits) : formatPrice(Math.round(item.price / item.area!), usePersianDigits))}
-                            </span>
-                          )}
-                        </div>
-                      )}
+                      {item.price > 0 && (() => {
+                        const ppm =
+                          item.pricePerMeter && item.pricePerMeter > 0
+                            ? item.pricePerMeter
+                            : item.area && item.area > 0
+                            ? Math.round(item.price / item.area)
+                            : 0;
+                        if (ppm <= 0) return null;
+                        const fullPpm = `${formatPrice(ppm, usePersianDigits)} تومان`;
+                        const compactPpm =
+                          ppm >= 1_000_000_000
+                            ? formatPriceShort(ppm, usePersianDigits)
+                            : `${formatPrice(ppm, usePersianDigits)} تومان`;
+                        return (
+                          <div
+                            className="text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold mt-0.5 whitespace-nowrap overflow-hidden"
+                            title={`متری ${fullPpm}`}
+                          >
+                            متری {compactPpm}
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
                 </div>
 
-                {/* Specs Pill Grid */}
-                <div className="grid grid-cols-4 gap-1.5 text-2xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/80 p-2 rounded-xl">
-                  <div className="flex items-center gap-1 min-w-0" title="متراژ">
-                    <Maximize2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                    {item.area && item.area > 0 ? (
-                      <span className="truncate">
-                        <strong className="text-slate-800 dark:text-slate-100">{fmt(item.area)}</strong> م²
-                      </span>
-                    ) : (
-                      <span className="text-slate-400">—</span>
-                    )}
-                  </div>
+                {/* Specs Row - no truncation on numbers, hide empty fields */}
+                {(() => {
+                  const builtYearLabel = formatBuiltYear(item, usePersianDigits);
+                  const hasArea = Boolean(item.area && item.area > 0);
+                  const hasRooms = item.rooms !== undefined && item.rooms > 0;
+                  const hasFloor = item.floor !== undefined && item.floor !== null;
+                  const hasBuiltYear = builtYearLabel && builtYearLabel !== '—';
+                  if (!hasArea && !hasRooms && !hasFloor && !hasBuiltYear) return null;
 
-                  <div className="flex items-center gap-1 min-w-0" title="تعداد اتاق خواب">
-                    <BedDouble className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                    {item.rooms !== undefined && item.rooms > 0 ? (
-                      <span className="truncate">
-                        <strong className="text-slate-800 dark:text-slate-100">{fmt(item.rooms)}</strong> خواب
-                      </span>
-                    ) : (
-                      <span className="text-slate-400">—</span>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-1 min-w-0" title="طبقه">
-                    <Layers className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                    <span className="truncate">
-                      {item.floor !== undefined ? (
-                        <>
-                          <strong className="text-slate-800 dark:text-slate-100">{item.floor === 0 ? 'همکف' : `ط ${fmt(item.floor)}`}</strong>
-                        </>
-                      ) : (
-                        <span className="text-slate-400">—</span>
+                  return (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-2xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/80 px-2.5 py-2 rounded-xl">
+                      {hasArea && (
+                        <div className="flex items-center gap-1 whitespace-nowrap" title="متراژ">
+                          <Maximize2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <span>
+                            <strong className="text-slate-800 dark:text-slate-100">{fmt(item.area!)}</strong> م²
+                          </span>
+                        </div>
                       )}
-                    </span>
-                  </div>
 
-                  <div className="flex items-center gap-1 min-w-0" title="سال ساخت">
-                    <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                    <span className="truncate font-semibold text-slate-800 dark:text-slate-100">
-                      {formatBuiltYear(item, usePersianDigits)}
-                    </span>
-                  </div>
-                </div>
+                      {hasRooms && (
+                        <div className="flex items-center gap-1 whitespace-nowrap" title="تعداد اتاق خواب">
+                          <BedDouble className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <span>
+                            <strong className="text-slate-800 dark:text-slate-100">{fmt(item.rooms!)}</strong> خواب
+                          </span>
+                        </div>
+                      )}
+
+                      {hasFloor && (
+                        <div className="flex items-center gap-1 whitespace-nowrap" title="طبقه">
+                          <Layers className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <strong className="text-slate-800 dark:text-slate-100">
+                            {item.floor === 0 ? 'همکف' : `طبقه ${fmt(item.floor!)}`}
+                          </strong>
+                        </div>
+                      )}
+
+                      {hasBuiltYear && (
+                        <div className="flex items-center gap-1 whitespace-nowrap" title="سال ساخت">
+                          <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <span className="font-semibold text-slate-800 dark:text-slate-100">
+                            {builtYearLabel}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
 
             {/* Footer with Amenities & CRUD (in Excel mode) */}
-            <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-2xs text-slate-500 dark:text-slate-400">
-              {/* Amenities icons - only shown when explicitly present in data */}
-              <div className="flex items-center gap-2">
-                {item.hasParking !== undefined && (
-                  <span
-                    className={item.hasParking ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-slate-300 dark:text-slate-600'}
-                    title={item.hasParking ? 'دارای پارکینگ' : 'فاقد پارکینگ'}
-                  >
-                    <Car className="w-3.5 h-3.5" />
-                  </span>
-                )}
-                {item.hasElevator !== undefined && (
-                  <span
-                    className={item.hasElevator ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-slate-300 dark:text-slate-600'}
-                    title={item.hasElevator ? 'دارای آسانسور' : 'فاقد آسانسور'}
-                  >
-                    <ArrowUpDown className="w-3.5 h-3.5" />
-                  </span>
-                )}
-                {item.hasStorage !== undefined && (
-                  <span
-                    className={item.hasStorage ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-slate-300 dark:text-slate-600'}
-                    title={item.hasStorage ? 'دارای انباری' : 'فاقد انباری'}
-                  >
-                    <Warehouse className="w-3.5 h-3.5" />
-                  </span>
-                )}
-                {item.relativeTime && (
-                  <span className="text-[10px] text-slate-400 mr-1">{item.relativeTime}</span>
-                )}
-              </div>
-
-              {/* If Excel mode: Edit & Delete buttons */}
+            <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3 text-2xs text-slate-500 dark:text-slate-400">
               {isExcelMode ? (
-                <div className="flex items-center gap-1">
-                  {onEditItem && (
-                    canEditItem && !canEditItem(item) ? (
-                      <span
-                        className="p-1.5 text-slate-300 dark:text-slate-600 rounded-lg cursor-not-allowed inline-flex items-center"
-                        title={`این ملک توسط «${item.createdByUsername || 'کاربر دیگر'}» در اکسل مدیر ثبت شده و برای شما قفل است.`}
-                      >
-                        <Lock className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onEditItem(item);
-                        }}
-                        className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-amber-600 dark:hover:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/50 rounded-lg transition-colors cursor-pointer"
-                        title="ویرایش ملک"
-                      >
-                        <Edit className="w-3.5 h-3.5" />
-                      </button>
-                    )
-                  )}
+                <>
+                  {/* Right side: Edit / Lock + Amenities */}
+                  <div className="flex items-center gap-3">
+                    {onEditItem && (
+                      canEditItem && !canEditItem(item) ? (
+                        <span
+                          className="w-10 h-10 min-w-[40px] min-h-[40px] text-slate-300 dark:text-slate-600 rounded-xl cursor-not-allowed inline-flex items-center justify-center bg-slate-50 dark:bg-slate-800/60"
+                          title={`این ملک توسط «${item.createdByUsername || 'کاربر دیگر'}» در اکسل مدیر ثبت شده و برای شما قفل است.`}
+                        >
+                          <Lock className="w-4 h-4 text-slate-400 dark:text-slate-500" />
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onEditItem(item);
+                          }}
+                          className="w-10 h-10 min-w-[40px] min-h-[40px] inline-flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-amber-600 dark:hover:text-amber-400 bg-slate-100/80 dark:bg-slate-800 hover:bg-amber-50 dark:hover:bg-amber-950/50 rounded-xl transition-colors cursor-pointer"
+                          title="ویرایش ملک"
+                          aria-label="ویرایش ملک"
+                        >
+                          <Edit className="w-4 h-4" />
+                        </button>
+                      )
+                    )}
+
+                    <div className="flex items-center gap-2">
+                      {item.hasParking !== undefined && (
+                        <span
+                          className={item.hasParking ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-slate-300 dark:text-slate-600'}
+                          title={item.hasParking ? 'دارای پارکینگ' : 'فاقد پارکینگ'}
+                        >
+                          <Car className="w-3.5 h-3.5" />
+                        </span>
+                      )}
+                      {item.hasElevator !== undefined && (
+                        <span
+                          className={item.hasElevator ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-slate-300 dark:text-slate-600'}
+                          title={item.hasElevator ? 'دارای آسانسور' : 'فاقد آسانسور'}
+                        >
+                          <ArrowUpDown className="w-3.5 h-3.5" />
+                        </span>
+                      )}
+                      {item.hasStorage !== undefined && (
+                        <span
+                          className={item.hasStorage ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-slate-300 dark:text-slate-600'}
+                          title={item.hasStorage ? 'دارای انباری' : 'فاقد انباری'}
+                        >
+                          <Warehouse className="w-3.5 h-3.5" />
+                        </span>
+                      )}
+                      {item.relativeTime && (
+                        <span className="text-[10px] text-slate-400 mr-1">{item.relativeTime}</span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Opposite end: Delete button (>= 40x40px and visually separated) */}
                   {onDeleteItem && (!canDeleteItem || canDeleteItem(item)) && (
                     <button
                       type="button"
@@ -430,34 +468,68 @@ export const PropertyCardList: React.FC<PropertyCardListProps> = ({
                         e.stopPropagation();
                         onDeleteItem(item);
                       }}
-                      className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-lg transition-colors cursor-pointer"
+                      className="w-10 h-10 min-w-[40px] min-h-[40px] inline-flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 bg-slate-100/80 dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-xl transition-colors cursor-pointer shrink-0"
                       title="حذف ملک"
+                      aria-label="حذف ملک"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-4 h-4" />
                     </button>
                   )}
-                </div>
+                </>
               ) : (
-                <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-                  {!isExcelMode && item.source !== 'excel' && onAddToExcel && (
-                    <button
-                      type="button"
-                      onClick={() => onAddToExcel(item)}
-                      className="flex items-center gap-1 px-2.5 py-1 text-2xs font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 active:scale-95 border border-emerald-200 dark:border-emerald-800/70 rounded-lg transition-all cursor-pointer shadow-2xs"
-                      title="افزودن مستقیم این ملک به جدول اکسل من"
-                    >
-                      <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                      <span>+ اکسل</span>
-                    </button>
-                  )}
-                  <div
-                    onClick={() => onSelectItem(item)}
-                    className="flex items-center gap-0.5 text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 font-medium mr-1 cursor-pointer"
-                  >
-                    <span>جزئیات</span>
-                    <ChevronLeft className="w-3.5 h-3.5" />
+                <>
+                  {/* Amenities icons - only shown when explicitly present in data */}
+                  <div className="flex items-center gap-2">
+                    {item.hasParking !== undefined && (
+                      <span
+                        className={item.hasParking ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-slate-300 dark:text-slate-600'}
+                        title={item.hasParking ? 'دارای پارکینگ' : 'فاقد پارکینگ'}
+                      >
+                        <Car className="w-3.5 h-3.5" />
+                      </span>
+                    )}
+                    {item.hasElevator !== undefined && (
+                      <span
+                        className={item.hasElevator ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-slate-300 dark:text-slate-600'}
+                        title={item.hasElevator ? 'دارای آسانسور' : 'فاقد آسانسور'}
+                      >
+                        <ArrowUpDown className="w-3.5 h-3.5" />
+                      </span>
+                    )}
+                    {item.hasStorage !== undefined && (
+                      <span
+                        className={item.hasStorage ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-slate-300 dark:text-slate-600'}
+                        title={item.hasStorage ? 'دارای انباری' : 'فاقد انباری'}
+                      >
+                        <Warehouse className="w-3.5 h-3.5" />
+                      </span>
+                    )}
+                    {item.relativeTime && (
+                      <span className="text-[10px] text-slate-400 mr-1">{item.relativeTime}</span>
+                    )}
                   </div>
-                </div>
+
+                  <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                    {item.source !== 'excel' && onAddToExcel && (
+                      <button
+                        type="button"
+                        onClick={() => onAddToExcel(item)}
+                        className="flex items-center gap-1 px-2.5 py-1 text-2xs font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 active:scale-95 border border-emerald-200 dark:border-emerald-800/70 rounded-lg transition-all cursor-pointer shadow-2xs"
+                        title="افزودن مستقیم این ملک به جدول اکسل من"
+                      >
+                        <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                        <span>+ اکسل</span>
+                      </button>
+                    )}
+                    <div
+                      onClick={() => onSelectItem(item)}
+                      className="flex items-center gap-0.5 text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 font-medium mr-1 cursor-pointer"
+                    >
+                      <span>جزئیات</span>
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    </div>
+                  </div>
+                </>
               )}
             </div>
           </div>

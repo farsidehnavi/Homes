@@ -31,7 +31,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { DivarAlert, RealEstateItem, FilterState } from '../types';
-import { toPersianDigits, formatPriceShort, normalizePersianText, formatBuiltYear } from '../utils/formatters';
+import { toPersianDigits, toEnglishDigits, formatPriceShort, formatPrice, normalizePersianText, formatBuiltYear } from '../utils/formatters';
 import { playNotificationChime } from '../utils/audioAlert';
 
 interface DivarAlertsModalProps {
@@ -57,8 +57,25 @@ interface DivarAlertsModalProps {
   canCreateAlerts?: boolean;
 }
 
+export function hasAlertCriteria(alert: Partial<DivarAlert>): boolean {
+  const hasType = Boolean(alert.propertyType && alert.propertyType !== 'all');
+  const hasArea = Boolean(
+    (alert.targetArea && alert.targetArea > 0) ||
+      (alert.minArea && alert.minArea > 0) ||
+      (alert.maxArea && alert.maxArea > 0)
+  );
+  const hasPriceLimit = Boolean(
+    (alert.maxPrice && alert.maxPrice > 0) ||
+      (alert.maxDeposit && alert.maxDeposit > 0) ||
+      (alert.maxRent && alert.maxRent > 0)
+  );
+  const hasNeighborhood = Boolean(alert.streetOrNeighborhood && alert.streetOrNeighborhood.trim() !== '');
+  return hasType || hasArea || hasPriceLimit || hasNeighborhood;
+}
+
 export function matchItemWithAlert(item: RealEstateItem, alert: DivarAlert): boolean {
   if (!alert.enabled) return false;
+  if (!hasAlertCriteria(alert)) return false;
 
   // 1. Transaction Type
   if (alert.transactionType && alert.transactionType !== 'all') {
@@ -170,10 +187,11 @@ export const DivarAlertsModal: React.FC<DivarAlertsModalProps> = ({
   const [targetArea, setTargetArea] = useState<number | ''>('');
   const [areaTolerance, setAreaTolerance] = useState<number>(15);
   const [streetOrNeighborhood, setStreetOrNeighborhood] = useState<string>('');
-  const [maxPrice, setMaxPrice] = useState<number | ''>('');
+  const [maxPrice, setMaxPrice] = useState<string>('');
   const [requiresParking, setRequiresParking] = useState(false);
   const [requiresElevator, setRequiresElevator] = useState(false);
-  const [autoAddToExcel, setAutoAddToExcel] = useState(true);
+  const [autoAddToExcel, setAutoAddToExcel] = useState(false);
+  const [criteriaError, setCriteriaError] = useState('');
 
   // Customer info fields
   const [customerName, setCustomerName] = useState('');
@@ -192,6 +210,7 @@ export const DivarAlertsModal: React.FC<DivarAlertsModalProps> = ({
   // Sync with initialFilter or initialItem when opened
   useEffect(() => {
     if (!isOpen) return;
+    setCriteriaError('');
     if (initialFilter) {
       setShowCreateForm(true);
       setTitle('هشدار بر اساس فیلترهای دیوار');
@@ -211,14 +230,14 @@ export const DivarAlertsModal: React.FC<DivarAlertsModalProps> = ({
         setAreaTolerance(areaVal && Number(areaVal) >= 300 ? 50 : 15);
       }
       if (initialFilter.maxPrice || initialFilter.maxDeposit) {
-        setMaxPrice(initialFilter.maxPrice || initialFilter.maxDeposit || '');
+        setMaxPrice(String(initialFilter.maxPrice || initialFilter.maxDeposit || ''));
       }
       if (initialFilter.searchQuery) {
         setStreetOrNeighborhood(initialFilter.searchQuery);
       }
       setRequiresParking(initialFilter.parking === 'yes');
       setRequiresElevator(initialFilter.elevator === 'yes');
-      setAutoAddToExcel(true);
+      setAutoAddToExcel(false);
     } else if (initialItem) {
       setShowCreateForm(true);
       setTitle(`املاک مشابه ${initialItem.title || initialItem.propertyType}`);
@@ -231,10 +250,10 @@ export const DivarAlertsModal: React.FC<DivarAlertsModalProps> = ({
       setTargetArea(initialItem.area || '');
       setAreaTolerance(initialItem.area && initialItem.area >= 300 ? 50 : 15);
       setStreetOrNeighborhood(initialItem.district || '');
-      setMaxPrice(initialItem.price || initialItem.deposit || '');
+      setMaxPrice(String(initialItem.price || initialItem.deposit || ''));
       setRequiresParking(initialItem.hasParking === true);
       setRequiresElevator(initialItem.hasElevator === true);
-      setAutoAddToExcel(true);
+      setAutoAddToExcel(false);
     } else {
       setShowCreateForm(alerts.length === 0 && adminAlerts.length === 0 && canCreateAlerts);
     }
@@ -328,6 +347,22 @@ export const DivarAlertsModal: React.FC<DivarAlertsModalProps> = ({
   const handleCreateAlert = (e: React.FormEvent) => {
     e.preventDefault();
 
+    const cleanMaxPriceStr = toEnglishDigits(maxPrice).replace(/,/g, '').trim();
+    const numericMaxPrice =
+      cleanMaxPriceStr !== '' && /^\d+$/.test(cleanMaxPriceStr) ? Number(cleanMaxPriceStr) : 0;
+    const numericTargetArea = targetArea !== '' && Number(targetArea) > 0 ? Number(targetArea) : 0;
+
+    const hasType = propertyType !== 'all';
+    const hasArea = numericTargetArea > 0;
+    const hasPrice = numericMaxPrice > 0;
+    const hasStreet = streetOrNeighborhood.trim() !== '';
+
+    if (!hasType && !hasArea && !hasPrice && !hasStreet) {
+      setCriteriaError('لطفاً حداقل یکی از معیارهای نوع ملک، متراژ، سقف قیمت یا محله/خیابان را مشخص کنید.');
+      return;
+    }
+    setCriteriaError('');
+
     const cleanPhone = customerPhone.trim();
     if (cleanPhone) {
       if (!cleanPhone.startsWith('09')) {
@@ -342,7 +377,7 @@ export const DivarAlertsModal: React.FC<DivarAlertsModalProps> = ({
 
     const finalTitle =
       title.trim() ||
-      `${propertyType !== 'all' ? propertyType : 'ملک'} ${targetArea ? `${targetArea} متری` : ''} ${
+      `${propertyType !== 'all' ? propertyType : 'ملک'} ${numericTargetArea ? `${numericTargetArea} متری` : ''} ${
         streetOrNeighborhood ? `در ${streetOrNeighborhood}` : ''
       }`.trim();
 
@@ -351,10 +386,10 @@ export const DivarAlertsModal: React.FC<DivarAlertsModalProps> = ({
       enabled: true,
       transactionType,
       propertyType,
-      targetArea: targetArea === '' ? null : Number(targetArea),
+      targetArea: numericTargetArea > 0 ? numericTargetArea : null,
       areaTolerance,
       streetOrNeighborhood: streetOrNeighborhood.trim(),
-      maxPrice: maxPrice === '' ? null : Number(maxPrice),
+      maxPrice: numericMaxPrice > 0 ? numericMaxPrice : null,
       requiresParking,
       requiresElevator,
       autoAddToExcel,
@@ -376,8 +411,12 @@ export const DivarAlertsModal: React.FC<DivarAlertsModalProps> = ({
 
     // Reset & close form
     setTitle('');
+    setPropertyType('all');
     setTargetArea('');
     setStreetOrNeighborhood('');
+    setMaxPrice('');
+    setAutoAddToExcel(false);
+    setCriteriaError('');
     setCustomerName('');
     setCustomerPhone('');
     setPhoneError('');
@@ -511,8 +550,8 @@ export const DivarAlertsModal: React.FC<DivarAlertsModalProps> = ({
                 </div>
               </div>
 
-              {/* Property Type, Area, Neighborhood */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+              {/* Property Type, Area, Max Price, Neighborhood */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
                 <div className="space-y-1">
                   <label className="text-2xs font-semibold text-slate-700 dark:text-slate-300">نوع ملک:</label>
                   <select
@@ -520,6 +559,7 @@ export const DivarAlertsModal: React.FC<DivarAlertsModalProps> = ({
                     onChange={(e) => {
                       const val = e.target.value;
                       setPropertyType(val);
+                      if (criteriaError) setCriteriaError('');
                       if (val === 'ویلایی' && (!targetArea || targetArea < 200)) {
                         setTargetArea(500);
                         setAreaTolerance(50);
@@ -530,12 +570,12 @@ export const DivarAlertsModal: React.FC<DivarAlertsModalProps> = ({
                     }}
                     className="w-full text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2.5 cursor-pointer font-bold text-red-800 dark:text-red-300"
                   >
+                    <option value="all">هر نوع ملکی</option>
                     <option value="آپارتمان">آپارتمان</option>
                     <option value="ویلایی">ویلایی / باغ ویلا</option>
                     <option value="خانه مسکونی">خانه مسکونی (دربست)</option>
                     <option value="دوبلکس">دوبلکس</option>
                     <option value="زمین / کلنگی">زمین / کلنگی</option>
-                    <option value="all">هر نوع ملکی</option>
                   </select>
                 </div>
 
@@ -548,11 +588,12 @@ export const DivarAlertsModal: React.FC<DivarAlertsModalProps> = ({
                       onChange={(e) => {
                         const val = e.target.value === '' ? '' : Number(e.target.value);
                         setTargetArea(val);
+                        if (criteriaError) setCriteriaError('');
                         if (typeof val === 'number') {
                           setAreaTolerance(val >= 300 ? 50 : 15);
                         }
                       }}
-                      placeholder="مثلاً: 100 یا 500"
+                      placeholder="مثلاً: 100"
                       className="w-full text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 py-2.5 text-center font-bold"
                     />
                     <span className="text-2xs text-slate-400 dark:text-slate-500 whitespace-nowrap">متر (±{fmt(areaTolerance)})</span>
@@ -560,16 +601,47 @@ export const DivarAlertsModal: React.FC<DivarAlertsModalProps> = ({
                 </div>
 
                 <div className="space-y-1">
+                  <label className="text-2xs font-semibold text-slate-700 dark:text-slate-300">سقف قیمت (تومان):</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    dir="ltr"
+                    value={maxPrice}
+                    onChange={(e) => {
+                      setMaxPrice(toEnglishDigits(e.target.value).replace(/[^0-9]/g, ''));
+                      if (criteriaError) setCriteriaError('');
+                    }}
+                    placeholder="مثلاً: 3000000000"
+                    className="w-full text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 py-2.5 text-right font-bold"
+                  />
+                  {maxPrice && Number(maxPrice) > 0 && (
+                    <span className="text-3xs text-emerald-700 dark:text-emerald-400 font-semibold block">
+                      {formatPrice(Number(maxPrice), usePersianDigits)} تومان
+                    </span>
+                  )}
+                </div>
+
+                <div className="space-y-1">
                   <label className="text-2xs font-semibold text-slate-700 dark:text-slate-300">خیابان یا محله نجف‌آباد:</label>
                   <input
                     type="text"
                     value={streetOrNeighborhood}
-                    onChange={(e) => setStreetOrNeighborhood(e.target.value)}
-                    placeholder="مثلاً: خیابان شریعتی، ویلاشهر، فردوسی..."
+                    onChange={(e) => {
+                      setStreetOrNeighborhood(e.target.value);
+                      if (criteriaError) setCriteriaError('');
+                    }}
+                    placeholder="مثلاً: خیابان شریعتی، ویلاشهر..."
                     className="w-full text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 py-2.5"
                   />
                 </div>
               </div>
+
+              {criteriaError && (
+                <div className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-semibold">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{criteriaError}</span>
+                </div>
+              )}
 
               {/* Customer Information Section (Name and Phone starting with 09) */}
               <div className="bg-amber-50/80 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-800/60 rounded-2xl p-4 space-y-3">

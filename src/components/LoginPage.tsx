@@ -22,7 +22,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
@@ -36,15 +36,18 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
     }
 
     setIsLoading(true);
-    setTimeout(() => {
-      const res = authenticate(username, password);
-      setIsLoading(false);
+    try {
+      const res = await authenticate(username, password);
       if (res.success && res.user) {
         onLoginSuccess(res.user);
       } else {
         setError(res.message || 'نام کاربری یا رمز عبور اشتباه است.');
       }
-    }, 250);
+    } catch {
+      setError('خطا در بررسی اطلاعات ورود. لطفاً دوباره تلاش کنید.');
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -61,7 +64,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
           <div className="mb-4 rounded-2xl overflow-hidden border border-[#C9A45C]/30 shadow-xl bg-[#0F1A30] px-3 py-1">
             <img
               src="/assets/aistudio/mansio-logo-dark_ae518543.svg"
-              alt="Mansio Real Estate Workspace"
+              alt="املاک نجف‌آباد"
               className="h-24 sm:h-28 w-auto object-contain"
             />
           </div>

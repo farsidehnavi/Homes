@@ -177,7 +177,8 @@ export interface AppUser {
   accountId: string; // شناسه حساب / آژانس (مثلاً acc_ali)
   accountOwnerUsername?: string; // نام صاحب حساب اصلی
   username: string;
-  password: string;
+  passwordHash?: string; // هش رمز عبور با PBKDF2 نمک‌دار
+  password?: string; // فقط برای مهاجرت از نسخه قدیمی؛ در حافظه ذخیره نمی‌شود
   displayName: string;
   role: 'admin' | 'user' | 'superadmin' | 'account_admin' | 'member';
   createdAt: string;
@@ -196,6 +197,7 @@ export interface UserDashboard {
   excelFileName: string;
   excelData: RealEstateItem[];
   hasExcelModifications: boolean;
+  isSharedWithTeam?: boolean; // اشتراک با همکاران
   divarTimeRange?: DivarTimeRange;
   divarAlerts?: DivarAlert[];
 }
