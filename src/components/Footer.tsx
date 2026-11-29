@@ -10,6 +10,7 @@ import {
   MessageCircle,
   Share2,
 } from 'lucide-react';
+import { BrandHouseIcon } from './BrandMark';
 
 export const Footer: React.FC = () => {
   const socialPlatforms = [
@@ -54,18 +55,7 @@ export const Footer: React.FC = () => {
           {/* Brand & Sample Office Address */}
           <div className="space-y-3">
             <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-xl overflow-hidden bg-[#FAF7F0] dark:bg-[#0F1A30] border border-[#B8924A]/35 dark:border-[#C9A45C]/40 shadow-xs shrink-0 flex items-center justify-center">
-                <img
-                  src="/assets/aistudio/mansio-mark-light_36c00c16.svg"
-                  alt="املاک نجف‌آباد"
-                  className="w-full h-full object-contain p-1 dark:hidden"
-                />
-                <img
-                  src="/assets/aistudio/mansio-mark-dark_a14f9c49.svg"
-                  alt="املاک نجف‌آباد"
-                  className="w-full h-full object-cover hidden dark:block"
-                />
-              </div>
+              <BrandHouseIcon className="w-10 h-10 rounded-xl shrink-0 shadow-xs border border-[#C9A227]/40" />
               <div>
                 <h2 className="text-sm font-black text-slate-900 dark:text-slate-100">
                   املاک نجف‌آباد

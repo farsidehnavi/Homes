@@ -241,7 +241,6 @@ export const PropertyCardList: React.FC<PropertyCardListProps> = ({
                     >
                       {isRent ? 'رهن و اجاره' : 'خرید و فروش'}
                     </span>
-                    {getTypeBadge(item.propertyType)}
                   </div>
                 </div>
               )}
@@ -250,13 +249,13 @@ export const PropertyCardList: React.FC<PropertyCardListProps> = ({
               <div className="p-4 space-y-3">
                 {/* Title & Type */}
                 <div>
-                  {cardImages.length > 0 && (
-                    <div className="flex items-center gap-1.5 mb-1.5">
+                  {(Boolean(item.propertyType?.trim()) || Boolean(item.district?.trim())) && (
+                    <div className="flex items-center flex-wrap gap-1.5 mb-1.5">
                       {getTypeBadge(item.propertyType)}
-                      {item.district && (
+                      {item.district && item.district.trim() && (
                         <span className="text-2xs font-bold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-md flex items-center gap-1">
                           <MapPin className="w-3 h-3 text-red-500" />
-                          {item.district}
+                          {item.district.trim()}
                         </span>
                       )}
                     </div>

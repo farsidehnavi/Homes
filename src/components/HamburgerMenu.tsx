@@ -27,6 +27,7 @@ import { AppUser, UserDashboard } from '../types';
 import { toPersianDigits } from '../utils/formatters';
 import { validateUsername, MIN_PASSWORD_LENGTH } from '../utils/userStorage';
 import { UserCustomizationModal } from './UserCustomizationModal';
+import { BrandHouseIcon } from './BrandMark';
 
 export interface SharedExcelOption {
   userId: string;
@@ -239,24 +240,13 @@ export const HamburgerMenu: React.FC<HamburgerMenuProps> = ({
         {/* Drawer Header */}
         <div className="p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-900/95">
           <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-2xl overflow-hidden bg-[#FAF7F0] dark:bg-[#0F1A30] border border-[#B8924A]/35 dark:border-[#C9A45C]/40 shadow-sm shrink-0 flex items-center justify-center">
-              <img
-                src="/assets/aistudio/mansio-mark-light_36c00c16.svg"
-                alt="املاک نجف‌آباد"
-                className="w-full h-full object-contain p-1 dark:hidden"
-              />
-              <img
-                src="/assets/aistudio/mansio-mark-dark_a14f9c49.svg"
-                alt="املاک نجف‌آباد"
-                className="w-full h-full object-cover hidden dark:block"
-              />
-            </div>
+            <BrandHouseIcon className="w-10 h-10 rounded-2xl shrink-0 shadow-sm border border-[#C9A227]/40" />
             <div>
               <div className="text-sm font-black text-slate-900 dark:text-slate-100">
-                املاک نجف‌آباد • منوی مدیریت
+                املاک نجف‌آباد
               </div>
               <div className="text-2xs text-slate-500 dark:text-slate-400">
-                سامانه یکپارچه املاک شهرستان نجف‌آباد
+                منوی مدیریت • سامانه یکپارچه املاک
               </div>
             </div>
           </div>
@@ -299,9 +289,9 @@ export const HamburgerMenu: React.FC<HamburgerMenuProps> = ({
                     }`}
                   >
                     {currentUser.role === 'superadmin' || currentUser.username === 'hesam'
-                      ? 'مدیر کل ارشد سامانه'
+                      ? 'مدیر کل سامانه'
                       : isAccountHead
-                      ? `مدیر ارشد حساب (${accountOwner?.displayName || currentUser.displayName})`
+                      ? 'مدیر ارشد حساب'
                       : 'همکار / مشاور املاک'}
                   </span>
                 </div>

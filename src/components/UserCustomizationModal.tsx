@@ -40,7 +40,8 @@ export const UserCustomizationModal: React.FC<UserCustomizationModalProps> = ({
 }) => {
   if (!isOpen || !user) return null;
 
-  const ownerName = accountOwner?.displayName || accountOwner?.username || 'مدیر حساب';
+  const rawOwnerName = accountOwner?.displayName || accountOwner?.username || 'مدیر حساب';
+  const ownerName = rawOwnerName.replace(/\s*\([^)]*\)\s*$/, '').trim() || rawOwnerName;
 
   const [displayName, setDisplayName] = useState(user.displayName);
   const [newPassword, setNewPassword] = useState('');

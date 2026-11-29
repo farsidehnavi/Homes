@@ -6,6 +6,7 @@ import {
   Menu,
   ShieldCheck,
 } from 'lucide-react';
+import { BrandHouseIcon } from './BrandMark';
 
 interface NavbarProps {
   currentMode: 'excel' | 'divar';
@@ -59,29 +60,16 @@ export const Navbar: React.FC<NavbarProps> = ({
             <div className="h-6 w-px bg-slate-200 dark:bg-slate-700 hidden sm:block" />
 
             {/* Brand Title */}
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl overflow-hidden bg-[#FAF7F0] dark:bg-[#0F1A30] border border-[#B8924A]/35 dark:border-[#C9A45C]/40 shadow-xs shrink-0 flex items-center justify-center">
-                <img
-                  src="/assets/aistudio/mansio-mark-light_36c00c16.svg"
-                  alt="املاک نجف‌آباد"
-                  className="w-full h-full object-contain p-1 dark:hidden"
-                />
-                <img
-                  src="/assets/aistudio/mansio-mark-dark_a14f9c49.svg"
-                  alt="املاک نجف‌آباد"
-                  className="w-full h-full object-cover hidden dark:block"
-                />
-              </div>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <BrandHouseIcon className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl shrink-0 shadow-xs border border-[#C9A227]/35" />
 
-              <div>
+              <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <h1 className="text-xs sm:text-sm font-black text-slate-900 dark:text-slate-100 tracking-tight leading-tight truncate max-w-[150px] sm:max-w-none">
-                    {currentMode === 'excel'
-                      ? activeDashboardTitle || 'داشبورد من'
-                      : 'پنل دیوار'}
-                  </h1>
+                  <span className="text-xs sm:text-sm font-black text-slate-900 dark:text-slate-100 tracking-tight leading-tight whitespace-nowrap">
+                    املاک نجف‌آباد
+                  </span>
                   <span
-                    className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] sm:text-2xs font-bold ${
+                    className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] sm:text-2xs font-bold shrink-0 ${
                       currentMode === 'excel'
                         ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70'
                         : 'bg-red-50 dark:bg-red-950/60 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-800/70'
@@ -90,13 +78,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                     {currentMode === 'excel' ? 'اکسل' : 'دیوار'}
                   </span>
                 </div>
-                <p className="text-2xs text-slate-400 dark:text-slate-400 hidden md:block">
+                <h1 className="text-2xs text-slate-500 dark:text-slate-400 font-semibold truncate max-w-[150px] sm:max-w-[260px]">
                   {currentMode === 'excel'
-                    ? excelFileName
-                      ? `فایل: ${excelFileName}`
-                      : 'مدیریت و تحلیل هوشمند املاک نجف‌آباد'
-                    : 'رصد زنده آگهی‌های دیوار نجف‌آباد'}
-                </p>
+                    ? activeDashboardTitle || 'داشبورد من'
+                    : 'پنل دیوار'}
+                </h1>
               </div>
             </div>
           </div>
